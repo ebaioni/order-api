@@ -6,7 +6,10 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import cors from "@fastify/cors";
+import swagger from "@fastify/swagger";
+import swaggerUi from "@fastify/swagger-ui";
 import Fastify, { LogController } from "fastify";
 import openapiGlue from "fastify-openapi-glue";
 import { createAuthenticator } from "./auth.js";
@@ -311,6 +314,21 @@ export function createApp({
       },
     });
   }
+
+  // Swagger UI at /docs. "static" mode shows openapi.yaml as it is written,
+  // instead of a document generated from the routes.
+  app.register(swagger, {
+    mode: "static",
+    specification: { path: fileURLToPath(specUrl) },
+  });
+  app.register(swaggerUi, {
+    routePrefix: "/docs",
+    // "Try it out" must call this server, whatever port it is running on.
+    transformSpecification: (document, request) => ({
+      ...document,
+      servers: [{ url: `${request.protocol}://${request.host}${basePath}` }],
+    }),
+  });
 
   app.get("/openapi.yaml", serveSpec);
   app.get("/health", health);

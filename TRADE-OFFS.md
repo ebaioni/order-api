@@ -54,13 +54,13 @@ orders make overselling worse.
 | Decision | Why | Trade-off |
 | --- | --- | --- |
 | Hand-written **stateful** mock, not generated from the spec (e.g. Prism) | A generated mock returns static examples and keeps no state. Here the real flows work: create → search, lifecycle `409`s, retries, `412`s. | More code to maintain (about 1,050 lines). |
-| **Fastify**, with routes and validation generated **from `openapi.yaml`** | The framework does the plumbing (body parsing, CORS, request IDs, logging). Paths, methods, scopes and schemas are written once, in the contract, so the mock can't drift from it. Code keeps only the 5-minute future limit and `placedFrom` < `placedTo`. | An install step, and about 55 packages to audit. **Without dependencies, all of this has to be written, and kept in step with the spec, by hand.** |
+| **Fastify**, with routes and validation generated **from `openapi.yaml`** | The framework does the plumbing (body parsing, CORS, request IDs, logging). Paths, methods, scopes and schemas are written once, in the contract, so the mock can't drift from it. Code keeps only the 5-minute future limit and `placedFrom` < `placedTo`. | An install step, and about 85 packages to audit. **Without dependencies, all of this has to be written, and kept in step with the spec, by hand.** |
 | In-memory and single-threaded | Node runs one piece of JavaScript at a time, so "check `If-Match`, check the transition, write" is atomic without locks. | Doesn't carry over to several instances: the database must give the same guarantee (see §6). |
-| Harness extras outside the contract | Relative seed data, `POST /__mock/reset`, `MOCK_LATENCY_MS` for loading states and the in-flight `409`, CORS, the spec at `/openapi.yaml`, a Postman collection. | Must not leak into the real API: kept under `/__mock` and in env vars. |
+| Harness extras outside the contract | Relative seed data, `POST /__mock/reset`, `MOCK_LATENCY_MS` for loading states and the in-flight `409`, CORS, Swagger UI at `/docs`, a Postman collection. | Must not leak into the real API: kept under `/__mock` and in env vars. |
 
 ## 5. Verification
 
-**86 tests:** a black-box contract suite over HTTP, which also runs against the
+**87 tests:** a black-box contract suite over HTTP, which also runs against the
 vendor's server (`BASE_URL`) as their acceptance test; mock-only tests; and
 unit tests (all 25 status-transition pairs, TTL expiry with a fake clock).
 **Every response is checked against `openapi.yaml`:** documented status, body

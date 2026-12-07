@@ -12,7 +12,7 @@ const { fastify } = createApp({
 
 await fastify.listen({ port });
 fastify.log.info(
-  `Order API mock: http://localhost:${port}/v1 (spec: http://localhost:${port}/openapi.yaml)`,
+  `Order API mock: http://localhost:${port}/v1 (try it in a browser: http://localhost:${port}/docs)`,
 );
 
 for (const signal of ["SIGINT", "SIGTERM"]) {

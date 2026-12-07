@@ -120,6 +120,17 @@ describe(
         assert.deepEqual(await health.json(), { status: "ok" });
       }));
 
+    it("serves Swagger UI at /docs, pointing Try it out at this server", () =>
+      withMock({}, async (_call, target) => {
+        const root = target.baseUrl.replace(/\/v1$/, "");
+        const page = await fetch(`${root}/docs`);
+        assert.equal(page.status, 200);
+        assert.match(page.headers.get("content-type"), /text\/html/);
+        const document = await (await fetch(`${root}/docs/json`)).json();
+        assert.equal(document.openapi, "3.1.0");
+        assert.deepEqual(document.servers, [{ url: target.baseUrl }]);
+      }));
+
     it("logs one structured line per request without the query string or token", () => {
       const lines = [];
       // Fastify's logger writes JSON lines to this stream instead of stdout.

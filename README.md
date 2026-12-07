@@ -21,7 +21,7 @@ Requires Node.js 24 or later. With nvm, `nvm use` picks it up from [`.nvmrc`](.n
 ```bash
 npm install          # Fastify and the validation packages, plus dev tools
 npm start            # http://localhost:8080/v1, with sample data
-npm test             # 86 tests: contract, mock harness and unit
+npm test             # 87 tests: contract, mock harness and unit
 ```
 
 The mock runs on [Fastify](https://fastify.dev), which does the HTTP plumbing:
@@ -37,7 +37,10 @@ order get the same fingerprint.
 
 It listens on `localhost` only, and logs one JSON line per request.
 
-The running mock also serves its contract at `http://localhost:8080/openapi.yaml`.
+**To see and try the API in a browser, open <http://localhost:8080/docs>**
+(Swagger UI). Click **Authorize**, paste a dev token such as `dev-storefront`,
+then use **Try it out** on any operation. The raw contract is served at
+`http://localhost:8080/openapi.yaml`.
 You can import that file into Insomnia or Swagger Editor to browse the operations.
 
 ### Postman collection
@@ -167,6 +170,7 @@ Timestamps are RFC 3339. A `+` in a query-string offset must be URL-encoded as
 
 | Feature | How |
 | --- | --- |
+| Browsable docs | Swagger UI at `/docs` (no auth, mock only): read the contract and send requests with **Try it out**, against whichever port the mock is on. |
 | Sample data on start | Seven orders for `CUST-1001`, `CUST-2002` and `CUST-3003`, dated relative to today. Turn off with `MOCK_SEED=false`. |
 | Reset to the sample data | `POST /__mock/reset` (no auth, mock only) |
 | Simulated latency | `MOCK_LATENCY_MS=800 npm start`, to see loading states and the `409` "in progress" response for a concurrent retry |

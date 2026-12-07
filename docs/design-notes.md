@@ -197,9 +197,10 @@ enforced: the lifecycle, idempotency, `If-Match`, and pagination.
   - At start-up the plugin warns that there is no parser for
     `application/problem+json`. It looks at response media types as well as
     request ones; the warning is harmless.
-- **This costs dependencies:** seven direct ones (`fastify`, `@fastify/cors`,
+- **This costs dependencies:** nine direct ones (`fastify`, `@fastify/cors`,
+  `@fastify/swagger`, `@fastify/swagger-ui`,
   `fastify-openapi-glue`, `ajv`, `ajv-formats`, `yaml`,
-  `fast-json-stable-stringify`) and about 55 packages in total once theirs
+  `fast-json-stable-stringify`) and about 85 packages in total once theirs
   are counted. They need an `npm install`, and
   they are third-party code to audit and upgrade.
 - **Without dependencies, all of this has to be done by hand.** My first
@@ -291,6 +292,11 @@ These sit outside the contract and only exist in the mock:
 - Simulated latency.
 - CORS, so a dev server on another origin can call the mock.
 - The spec served at `/openapi.yaml`, so tools can import it.
+- Swagger UI at `/docs`, so the API can be read and tried in a browser
+  without Postman. It shows `openapi.yaml` as written (`@fastify/swagger` in
+  static mode), and its "Try it out" calls the server the page came from.
+  This is the largest dependency cost in the project: about 27 of the
+  packages are there for this page alone.
 - Named dev tokens for each scenario: read-only, a second client, expired.
 
 There is also a Postman collection in `postman/`. It is written by hand on
@@ -312,7 +318,7 @@ each request is there to show, which keeps that surface small.
 - These hooks are what the real service would connect to metrics and tracing
   (OpenTelemetry).
 
-## Tests: 86 in total
+## Tests: 87 in total
 
 | File | What it covers |
 | --- | --- |
