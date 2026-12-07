@@ -21,7 +21,7 @@ export function createAuthenticator(tokens) {
     const match = BEARER.exec(header);
     if (!match) {
       throw problems.unauthorized(
-        'Authorization header must be "Bearer <token>"',
+        "The Authorization header must use the Bearer scheme",
         "invalid_request",
       );
     }

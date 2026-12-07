@@ -84,6 +84,23 @@ function assertInContract(method, path, res) {
   assert.ok(validate(res.body), `${where}: ${ajv.errorsText(validate.errors)}`);
 }
 
+// "Bearer", then name="value" parameters separated by commas. RFC 6750 allows
+// no double quote or backslash inside a value: a client could not tell where
+// the value ends.
+const BEARER_CHALLENGE = /^Bearer(\s+\w+="[^"\\]*"(\s*,\s*\w+="[^"\\]*")*)?$/;
+
+/** Fails if the response has a WWW-Authenticate header a client cannot parse. */
+function assertChallengeWellFormed(method, path, res) {
+  const challenge = res.headers.get("www-authenticate");
+  if (challenge !== null) {
+    assert.match(
+      challenge,
+      BEARER_CHALLENGE,
+      `${method} ${path} -> ${res.status}: malformed WWW-Authenticate`,
+    );
+  }
+}
+
 /**
  * Returns call(method, path, { token, body, headers }) -> { status, headers, body }.
  * Every response is checked against the contract before it is returned.
@@ -108,6 +125,7 @@ export function apiClient(baseUrl) {
     }
     const result = { status: res.status, headers: res.headers, body: parsed };
     assertInContract(method, path, result);
+    assertChallengeWellFormed(method, path, result);
     return result;
   };
 }

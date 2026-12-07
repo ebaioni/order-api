@@ -40,6 +40,8 @@ export const problems = {
       detail,
     }),
 
+  // `detail` is also sent inside a quoted header value, so it must not
+  // contain a double quote or a backslash (RFC 6750).
   unauthorized: (detail, error) =>
     new ProblemError(401, "unauthorized", "Authentication required", {
       detail,
