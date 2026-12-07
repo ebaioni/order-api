@@ -12,6 +12,7 @@
     "dev": "node --watch src/server.js",
     "test": "node --test test/*.test.js",
     "test:contract": "node --test test/contract.test.js",
+    "test:postman": "npx --yes newman@6.2.3 run postman/order-api.postman_collection.json",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "lint:spec": "redocly lint openapi.yaml",

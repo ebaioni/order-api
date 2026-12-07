@@ -56,6 +56,18 @@ The scripts make a new `Idempotency-Key` for each create and carry the order
 ID, `ETag` and cursor from one request to the next, so nothing is copied by
 hand. To point the collection at another server, change its `baseUrl` variable.
 
+It also runs from the command line, with
+[Newman](https://github.com/postmanlabs/newman) (Postman's runner). Start the
+mock in one terminal, then in another:
+
+```bash
+npm run test:postman
+```
+
+Newman is not installed with the project: the script fetches a pinned version
+with `npx` the first time it runs. For a mock on another port, add
+`-- --env-var baseUrl=http://localhost:8095`.
+
 **If you paste `openapi.yaml` into Postman's online OpenAPI editor,** it reports
 18 governance errors (`must match format "media-range"` and `property name must
 be valid`, nine times each). They are a false positive: that tool rejects any
