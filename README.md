@@ -37,10 +37,23 @@ order get the same fingerprint.
 
 It listens on `localhost` only, and logs one JSON line per request.
 
-**To see and try the API in a browser, open <http://localhost:8080/docs>**
-(Swagger UI). Click **Authorize**, paste a dev token such as `dev-storefront`,
-then use **Try it out** on any operation. The raw contract is served at
-`http://localhost:8080/openapi.yaml`.
+### Browse and try the API in a browser
+
+Open <http://localhost:8080/docs> (Swagger UI). Every operation needs a token,
+so authorise first; without one, **Try it out** returns `401`.
+
+1. Click **Authorize**, at the top right of the list of operations.
+2. Paste a dev token, for example `dev-storefront`. Paste the token only:
+   Swagger UI adds the word `Bearer` itself.
+3. Click **Authorize**, then **Close**. The padlocks next to the operations
+   are now closed.
+4. Open an operation, click **Try it out**, then **Execute**.
+
+The token is forgotten when the page is reloaded, so authorise again after a
+reload. To use another token (see [Authentication](#authentication)), click
+**Authorize**, then **Logout**, and paste the new one.
+
+The raw contract is served at `http://localhost:8080/openapi.yaml`.
 You can import that file into Insomnia or Swagger Editor to browse the operations.
 
 ### Postman collection
