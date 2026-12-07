@@ -32,29 +32,6 @@ const FORMAT_MESSAGES = {
   uuid: "must be a UUID",
 };
 
-/**
- * Replaces every { $ref: "#/a/b" } with the object it points to, so each
- * schema is complete on its own. The contract has no circular references.
- */
-function inlineRefs(node, root = node) {
-  if (Array.isArray(node)) {
-    return node.map((item) => inlineRefs(item, root));
-  }
-  if (node === null || typeof node !== "object") {
-    return node;
-  }
-  if (typeof node.$ref === "string") {
-    const target = node.$ref
-      .replace(/^#\//, "")
-      .split("/")
-      .reduce((at, key) => at[key], root);
-    return inlineRefs(target, root);
-  }
-  return Object.fromEntries(
-    Object.entries(node).map(([key, value]) => [key, inlineRefs(value, root)]),
-  );
-}
-
 /** One Ajv error -> the { field, message } shape the API returns in a 400. */
 function toFieldError(error, label) {
   const { keyword, params, instancePath, message } = error;
@@ -125,7 +102,10 @@ export function validatorCompiler({ schema, httpPart }) {
   );
 }
 
-/** The contract as a plain object, with every $ref replaced by what it points to. */
+/**
+ * The contract as a plain object. Its $refs are left as they are: the plugin
+ * that generates the routes resolves them.
+ */
 export function loadSpec(url = SPEC_URL) {
-  return inlineRefs(parse(readFileSync(url, "utf8")));
+  return parse(readFileSync(url, "utf8"));
 }

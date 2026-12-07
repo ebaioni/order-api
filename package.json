@@ -23,6 +23,7 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@redocly/cli": "2.87.0",
+    "@seriousme/openapi-schema-validator": "2.12.0",
     "eslint": "10.16.0",
     "eslint-config-prettier": "10.1.9",
     "globals": "17.15.0",

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { Validator } from "@seriousme/openapi-schema-validator";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { createApp } from "../src/app.js";
-import { loadSpec } from "../src/contract.js";
+import { SPEC_URL } from "../src/contract.js";
 
 // Tokens for the target under test. The defaults are the mock's dev tokens; set
 // these env vars to run the contract suite against another implementation.
@@ -37,7 +39,15 @@ export async function startTarget(appOptions = {}) {
 
 // ---- Every response is checked against openapi.yaml ----
 
-const spec = loadSpec();
+// The contract with every $ref replaced by what it points to, so a response's
+// schema can be read straight from its operation.
+const validator = new Validator();
+const { valid, errors } = await validator.validate(fileURLToPath(SPEC_URL));
+assert.ok(
+  valid,
+  `openapi.yaml is not valid OpenAPI: ${JSON.stringify(errors)}`,
+);
+const spec = validator.resolveRefs();
 const ajv = addFormats(new Ajv2020({ allErrors: true, strict: false }));
 
 /** The contract's operation for a request, or undefined if it has none (a 405 probe, say). */
