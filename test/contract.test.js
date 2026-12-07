@@ -149,6 +149,32 @@ describe("POST /orders (create)", () => {
       assertProblem(res, 400, "validation-error");
     }
   });
+
+  it("rejects a body that is not JSON with 415, on both write operations", async () => {
+    for (const contentType of [
+      "text/plain",
+      "application/x-www-form-urlencoded",
+    ]) {
+      const create = await call("POST", "/orders", {
+        token: TOKENS.write,
+        body: "customerId=CUST-1",
+        headers: { "Idempotency-Key": newKey(), "Content-Type": contentType },
+      });
+      assertProblem(create, 415, "unsupported-media-type");
+
+      const update = await call("PUT", `/orders/${newKey()}/status`, {
+        token: TOKENS.write,
+        body: "status=CONFIRMED",
+        headers: { "Content-Type": contentType },
+      });
+      assertProblem(update, 415, "unsupported-media-type");
+    }
+  });
+
+  it("rejects a body over 64 KB with 413", async () => {
+    const res = await createOrder(call, { customerId: "x".repeat(70_000) });
+    assertProblem(res, 413, "content-too-large");
+  });
 });
 
 describe("POST /orders idempotency", () => {

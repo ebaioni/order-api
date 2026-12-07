@@ -85,8 +85,8 @@ ingestion, where duplicate orders make overselling worse.
 - `instance` carries the request ID, so a front-end bug report links straight
   to the logs.
 - **The codes:** `400` validation, `401`/`403` auth, `404` not found,
-  `409` business-rule conflict, `412` stale `If-Match`, `422` idempotency key
-  reuse, `500` unexpected.
+  `409` business-rule conflict, `412` stale `If-Match`, `413` body over 64 KB,
+  `415` body that isn't JSON, `422` idempotency key reuse, `500` unexpected.
 - **`409` has two meanings:** an invalid status transition, and an idempotent
   create that is still in progress. Clients tell them apart by `type`.
 
@@ -189,12 +189,18 @@ enforced: the lifecycle, idempotency, `If-Match`, and pagination.
   validation rules lived in two places, where only the tests could tell when
   they disagreed. I judged both to be worse than depending on a mainstream
   framework.
-- **A few of Fastify's defaults are overridden so the contract still holds:**
-  - A wrong `Content-Type` (Fastify: `415`) and an oversized body (`413`) are
-    answered with `400`, the only client-error code the contract lists for a
-    bad request.
+- **Fastify's status codes are kept where they are the precise ones.** A
+  wrong `Content-Type` is `415` and an oversized body is `413`, and the
+  contract lists both. My `node:http` version answered both with `400` to
+  keep the list of codes short; the specific codes say more, and a gateway in
+  front of the real OMS would return `413` on its own anyway. Only the body
+  is changed, into the problem format.
+- **Three of Fastify's defaults are overridden:**
   - A known path with the wrong method gets `405` with an `Allow` header,
-    where Fastify would answer `404`.
+    where Fastify would answer `404`. This API has no `DELETE` on purpose, and
+    a `404` there would read as "this order does not exist".
+  - Fastify accepts `text/plain` bodies out of the box. That parser is
+    removed, because the contract is JSON only.
   - Fastify's two log lines per request are replaced by one, which contains
     the path but never the query string.
 - **The service is about 1,050 lines in twelve small files,** so anyone can
@@ -290,7 +296,7 @@ each request is there to show, which keeps that surface small.
 - These hooks are what the real service would connect to metrics and tracing
   (OpenTelemetry).
 
-## Tests: 84 in total
+## Tests: 86 in total
 
 | File | What it covers |
 | --- | --- |

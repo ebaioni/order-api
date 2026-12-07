@@ -8,7 +8,8 @@ info:
     it, the mock service implements it, and the vendor's OMS must conform to it.
 
     ## Conventions
-    - JSON bodies only. All timestamps are RFC 3339 in UTC (for example `2026-12-04T09:30:00Z`).
+    - JSON bodies only, at most 64 KB: any other `Content-Type` gets `415`, a larger body gets `413`.
+    - All timestamps are RFC 3339 in UTC (for example `2026-12-04T09:30:00Z`).
     - Errors use RFC 9457 Problem Details (`application/problem+json`).
     - Every response carries an `X-Request-Id` header. If the client sends one, the server echoes it back.
 
@@ -119,6 +120,8 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/IdempotencyInFlight" }
+        "413": { $ref: "#/components/responses/ContentTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/IdempotencyKeyReused" }
         "500": { $ref: "#/components/responses/InternalError" }
 
@@ -255,6 +258,8 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/InvalidTransition" }
         "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "413": { $ref: "#/components/responses/ContentTooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "500": { $ref: "#/components/responses/InternalError" }
 
 components:
@@ -481,6 +486,24 @@ components:
             type: https://api.example.com/problems/precondition-failed
             title: Order was modified by another request
             status: 412
+    ContentTooLarge:
+      description: The request body is larger than 64 KB.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/content-too-large
+            title: Request body too large
+            status: 413
+    UnsupportedMediaType:
+      description: The request body's `Content-Type` is not `application/json`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+          example:
+            type: https://api.example.com/problems/unsupported-media-type
+            title: Unsupported media type
+            status: 415
     InternalError:
       description: Unexpected server error.
       content:

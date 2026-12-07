@@ -60,7 +60,7 @@ orders make overselling worse.
 
 ## 5. Verification
 
-**84 tests:** a black-box contract suite over HTTP, which also runs against the
+**86 tests:** a black-box contract suite over HTTP, which also runs against the
 vendor's server (`BASE_URL`) as their acceptance test;
 mock-only tests; and unit tests, including all 25 status-transition pairs and
 TTL expiry with a fake clock. **The tests catch real bugs:** five deliberately

@@ -21,7 +21,7 @@ Requires Node.js 24 or later. With nvm, `nvm use` picks it up from [`.nvmrc`](.n
 ```bash
 npm install          # Fastify and the validation packages, plus dev tools
 npm start            # http://localhost:8080/v1, with sample data
-npm test             # 84 tests: contract, mock harness and unit
+npm test             # 86 tests: contract, mock harness and unit
 ```
 
 The mock runs on [Fastify](https://fastify.dev), which does the HTTP plumbing:
@@ -100,6 +100,7 @@ Every error is `application/problem+json` (RFC 9457).
 
 - Branch on `type`, not on `title`.
 - `errors[]` lists field problems for `400`.
+- Request bodies must be JSON (`415` otherwise) and at most 64 KB (`413`).
 - `instance` is the request ID. Quote it when reporting a bug.
 
 ## Try it

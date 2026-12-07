@@ -93,6 +93,16 @@ export const problems = {
       },
     ),
 
+  contentTooLarge: (maxBytes) =>
+    new ProblemError(413, "content-too-large", "Request body too large", {
+      detail: `Request body must be at most ${maxBytes} bytes.`,
+    }),
+
+  unsupportedMediaType: () =>
+    new ProblemError(415, "unsupported-media-type", "Unsupported media type", {
+      detail: "Content-Type must be application/json.",
+    }),
+
   preconditionFailed: () =>
     new ProblemError(
       412,

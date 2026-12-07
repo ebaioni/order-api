@@ -47,10 +47,16 @@ function toProblem(error, request) {
         : undefined;
     return problems.validation(toFieldErrors(error.validation, label));
   }
+  // Fastify could not read the body. Its status codes are kept (415, 413,
+  // 400); only the body is put in the problem format.
+  if (error.code === "FST_ERR_CTP_INVALID_MEDIA_TYPE") {
+    return problems.unsupportedMediaType();
+  }
+  if (error.code === "FST_ERR_CTP_BODY_TOO_LARGE") {
+    return problems.contentTooLarge(MAX_BODY_BYTES);
+  }
   if (error.code?.startsWith("FST_ERR_CTP_")) {
-    // Fastify could not read the body: bad JSON, wrong Content-Type, too
-    // large. The contract answers all of these with 400.
-    return problems.badRequest(error.message);
+    return problems.badRequest(error.message); // empty or malformed JSON
   }
   return undefined;
 }
@@ -87,6 +93,8 @@ export function createApp({
     bodyLimit: MAX_BODY_BYTES,
   });
   app.setValidatorCompiler(validatorCompiler);
+  // Fastify also accepts text/plain out of the box. The contract is JSON only.
+  app.removeContentTypeParser("text/plain");
   app.decorateRequest("principal", null);
 
   // CORS: the front-end dev server (e.g. localhost:3000) calls the mock on
