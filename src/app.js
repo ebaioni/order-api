@@ -1,4 +1,5 @@
-// The mock Order API on Fastify: one route per operation in openapi.yaml.
+// The mock Order API on Fastify. The routes are generated from openapi.yaml
+// (fastify-openapi-glue): this file supplies one handler per operation.
 // createApp() does not open a port, so tests can build as many isolated
 // instances as they like.
 
@@ -7,11 +8,12 @@ import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import cors from "@fastify/cors";
 import Fastify, { LogController } from "fastify";
+import openapiGlue from "fastify-openapi-glue";
 import { createAuthenticator } from "./auth.js";
-import { DEV_TOKENS, SCOPES } from "./config.js";
+import { DEV_TOKENS } from "./config.js";
 import {
   SPEC_URL,
-  contract,
+  loadSpec,
   toFieldErrors,
   validatorCompiler,
 } from "./contract.js";
@@ -34,6 +36,13 @@ function requestIdFrom(req) {
     : randomUUID();
 }
 
+/** Node lower-cases header names. This gives back the contract's spelling, for error messages. */
+function contractSpelling(headersSchema) {
+  const names = Object.keys(headersSchema.properties);
+  return (name) =>
+    names.find((header) => header.toLowerCase() === name) ?? name;
+}
+
 /** Turns what a request threw into an RFC 9457 problem. Returns undefined for a bug. */
 function toProblem(error, request) {
   if (error instanceof ProblemError) {
@@ -43,7 +52,7 @@ function toProblem(error, request) {
     // The request did not match the contract's schema.
     const label =
       error.validationContext === "headers"
-        ? request.routeOptions.config.headerName
+        ? contractSpelling(request.routeOptions.schema.headers)
         : undefined;
     return problems.validation(toFieldErrors(error.validation, label));
   }
@@ -68,7 +77,10 @@ export function createApp({
   seed = false,
   corsOrigin = "*",
   logger = true, // Fastify's logger option: true, false, or pino settings
+  specUrl = SPEC_URL,
 } = {}) {
+  const spec = loadSpec(specUrl);
+  const basePath = new URL(spec.servers[0].url).pathname; // "/v1"
   const orders = new OrderStore();
   const idempotency = new IdempotencyStore({ now: () => now().getTime() });
   const authenticate = createAuthenticator(tokens);
@@ -189,7 +201,7 @@ export function createApp({
         status: 201,
         body: toOrderResource(order),
         headers: {
-          Location: `/v1/orders/${order.orderId}`,
+          Location: `${basePath}/orders/${order.orderId}`,
           ETag: etagOf(order),
         },
       };
@@ -254,8 +266,8 @@ export function createApp({
   // ---- Not part of the contract: conveniences for the front-end team ----
 
   async function serveSpec(_request, reply) {
-    const spec = await readFile(SPEC_URL, "utf8");
-    return reply.type("application/yaml").send(spec);
+    const yaml = await readFile(specUrl, "utf8");
+    return reply.type("application/yaml").send(yaml);
   }
 
   async function health() {
@@ -269,65 +281,40 @@ export function createApp({
 
   // ---- Routing ----
 
-  const routes = [
-    {
-      method: "POST",
-      url: "/v1/orders",
-      operation: "createOrder",
-      scope: SCOPES.WRITE,
-      handler: createOrder,
+  // One route per operation in openapi.yaml: its path, method, required scope
+  // and request schemas all come from the contract.
+  const handlers = { createOrder, searchOrders, getOrder, updateOrderStatus };
+  app.register(openapiGlue, {
+    specification: spec,
+    prefix: basePath,
+    operationResolver(operationId, method, path) {
+      const handler = handlers[operationId];
+      if (!handler) {
+        // Stops the server from starting, instead of failing on the first request.
+        throw new Error(`openapi.yaml: no handler for ${operationId}`);
+      }
+      const { security } = spec.paths[path][method.toLowerCase()];
+      const [scope] = security[0].bearerAuth;
+      return { handler, onRequest: requireScope(scope) };
     },
-    {
-      method: "GET",
-      url: "/v1/orders",
-      operation: "searchOrders",
-      scope: SCOPES.READ,
-      handler: searchOrders,
-    },
-    {
-      method: "GET",
-      url: "/v1/orders/:orderId",
-      operation: "getOrder",
-      scope: SCOPES.READ,
-      handler: getOrder,
-    },
-    {
-      method: "PUT",
-      url: "/v1/orders/:orderId/status",
-      operation: "updateOrderStatus",
-      scope: SCOPES.WRITE,
-      handler: updateOrderStatus,
-    },
-    { method: "GET", url: "/openapi.yaml", handler: serveSpec },
-    { method: "GET", url: "/health", handler: health },
-    { method: "POST", url: "/__mock/reset", handler: resetMock },
-  ];
-
-  for (const { method, url, operation, scope, handler } of routes) {
-    const options = { method, url, handler };
-    if (operation) {
-      // The request schemas come straight from the contract.
-      options.schema = contract[operation].schema;
-      options.config = { headerName: contract[operation].headerName };
-      options.onRequest = requireScope(scope);
-    }
-    app.route(options);
-  }
+  });
 
   // Fastify answers a known path with the wrong method with 404. A 405 that
   // lists the allowed methods is more useful to a client developer.
-  for (const url of new Set(routes.map((route) => route.url))) {
-    const allowed = routes
-      .filter((route) => route.url === url)
-      .map((route) => route.method);
+  for (const [path, pathItem] of Object.entries(spec.paths)) {
+    const allowed = METHODS.filter((method) => pathItem[method.toLowerCase()]);
     app.route({
       method: METHODS.filter((method) => !allowed.includes(method)),
-      url,
+      url: basePath + path.replace(/\{(\w+)\}/g, ":$1"), // {orderId} -> :orderId
       handler: () => {
         throw problems.methodNotAllowed(allowed);
       },
     });
   }
+
+  app.get("/openapi.yaml", serveSpec);
+  app.get("/health", health);
+  app.post("/__mock/reset", resetMock);
 
   return { fastify: app, orders, idempotency, reset };
 }

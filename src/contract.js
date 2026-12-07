@@ -1,8 +1,10 @@
-// Turns openapi.yaml into the request schemas Fastify validates against.
+// Reads openapi.yaml and validates requests against its schemas.
 //
-// The schemas in the contract are compiled with Ajv (the JSON Schema validator
-// Fastify itself uses). A request rule is therefore written in one place, the
-// contract, and the mock cannot drift away from it.
+// The routes and their schemas are generated from the contract by
+// fastify-openapi-glue (see app.js). This file compiles those schemas with Ajv
+// (the JSON Schema validator Fastify itself uses) and words the errors. A
+// request rule is therefore written in one place, the contract, and the mock
+// cannot drift away from it.
 
 import { readFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020.js"; // OpenAPI 3.1 schemas are JSON Schema 2020-12
@@ -10,8 +12,6 @@ import addFormats from "ajv-formats"; // adds "date-time", "uuid", ...
 import { parse } from "yaml";
 
 export const SPEC_URL = new URL("../openapi.yaml", import.meta.url);
-
-const HTTP_METHODS = ["get", "put", "post", "patch", "delete"];
 
 const baseOptions = {
   allErrors: true, // report every invalid field, not only the first
@@ -92,80 +92,40 @@ export function toFieldErrors(ajvErrors, label = (name) => name) {
   return [...byField.values()];
 }
 
+/** Node lower-cases header names, so the schema must use the same spelling. */
+function lowerCaseNames(schema) {
+  return {
+    ...schema,
+    properties: Object.fromEntries(
+      Object.entries(schema.properties).map(([name, value]) => [
+        name.toLowerCase(),
+        value,
+      ]),
+    ),
+    required: (schema.required ?? []).map((name) => name.toLowerCase()),
+  };
+}
+
 /**
  * Fastify calls this once per route and request part to turn a schema into a
  * validator. It replaces Fastify's default compiler, which would silently
  * drop unknown body fields and convert body values to the expected type.
  */
 export function validatorCompiler({ schema, httpPart }) {
-  return (httpPart === "body" ? bodyAjv : textAjv).compile(schema);
-}
-
-/** Builds one object schema from an operation's parameters in a location ("query" or "header"). */
-function parametersSchema(parameters, location) {
-  const properties = {};
-  const required = [];
-  for (const parameter of parameters) {
-    if (parameter.in !== location) {
-      continue;
-    }
-    // Node lower-cases header names, so the schema must use the same spelling.
-    const name =
-      location === "header" ? parameter.name.toLowerCase() : parameter.name;
-    properties[name] = parameter.schema;
-    if (parameter.required) {
-      required.push(name);
-    }
+  if (httpPart === "params") {
+    // Left out on purpose: an order ID that is not a UUID is an order that
+    // does not exist, which is a 404 and not a 400.
+    return () => true;
   }
-  return { type: "object", properties, required };
+  if (httpPart === "body") {
+    return bodyAjv.compile(schema);
+  }
+  return textAjv.compile(
+    httpPart === "headers" ? lowerCaseNames(schema) : schema,
+  );
 }
 
 /** The contract as a plain object, with every $ref replaced by what it points to. */
 export function loadSpec(url = SPEC_URL) {
   return inlineRefs(parse(readFileSync(url, "utf8")));
 }
-
-/**
- * Reads the contract and returns, per operationId:
- * - `schema`: the request schemas, in the shape of Fastify's route `schema` option;
- * - `headerName`: maps a lower-cased header name back to the contract's spelling.
- *
- * Path parameters are left out on purpose: an order ID that is not a UUID is
- * an order that does not exist, which is a 404 and not a 400.
- */
-export function loadContract(url = SPEC_URL) {
-  const spec = loadSpec(url);
-  const operations = {};
-
-  for (const pathItem of Object.values(spec.paths)) {
-    for (const method of HTTP_METHODS) {
-      const operation = pathItem[method];
-      if (!operation) {
-        continue;
-      }
-      const parameters = [
-        ...(pathItem.parameters ?? []),
-        ...(operation.parameters ?? []),
-      ];
-      const headerNames = new Map(
-        parameters
-          .filter((parameter) => parameter.in === "header")
-          .map((parameter) => [parameter.name.toLowerCase(), parameter.name]),
-      );
-      const bodySchema =
-        operation.requestBody?.content["application/json"].schema;
-
-      operations[operation.operationId] = {
-        schema: {
-          headers: parametersSchema(parameters, "header"),
-          querystring: parametersSchema(parameters, "query"),
-          ...(bodySchema && { body: bodySchema }),
-        },
-        headerName: (name) => headerNames.get(name) ?? name,
-      };
-    }
-  }
-  return operations;
-}
-
-export const contract = loadContract();

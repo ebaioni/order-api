@@ -25,10 +25,13 @@ npm test             # 86 tests: contract, mock harness and unit
 ```
 
 The mock runs on [Fastify](https://fastify.dev), which does the HTTP plumbing:
-routing, body parsing, CORS, request IDs and logging. Fastify validates every
-request against `openapi.yaml` itself: the schemas are compiled at start-up
-with [Ajv](https://ajv.js.org), so a rule is written once, in the contract
-(`ajv`, `ajv-formats` and `yaml` are for that). `fast-json-stable-stringify`
+body parsing, CORS, request IDs and logging. The routes are generated from
+`openapi.yaml` at start-up by
+[`fastify-openapi-glue`](https://github.com/seriousme/fastify-openapi-glue):
+paths, methods, required scopes and schemas all come from the contract, and
+the code supplies one handler per `operationId`. Fastify validates every
+request against those schemas with [Ajv](https://ajv.js.org), so a rule is
+written once, in the contract (`ajv`, `ajv-formats` and `yaml` are for that). `fast-json-stable-stringify`
 writes JSON with sorted keys, so two request bodies that differ only in key
 order get the same fingerprint.
 
@@ -199,9 +202,9 @@ eslint.config.js        lint rules (formatting is Prettier defaults)
 redocly.yaml            rules for linting the contract
 src/
   server.js             entry point: reads env vars, starts the HTTP server
-  app.js                the Fastify app: routes, one handler per operation, error handling
+  app.js                the Fastify app: one handler per operation, error handling (routes come from openapi.yaml)
   auth.js               bearer token -> client and scopes; 401 vs 403
-  contract.js           reads openapi.yaml into the request schemas Fastify validates with (Ajv)
+  contract.js           reads openapi.yaml; validates requests against its schemas (Ajv)
   validation.js         the rules a schema cannot express (time limits, comparing two fields)
   orderStore.js         in-memory orders, lifecycle rules, ETag / If-Match
   idempotencyStore.js   Idempotency-Key states: new, in flight, done (24h TTL)

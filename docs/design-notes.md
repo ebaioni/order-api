@@ -155,15 +155,24 @@ status change, or test a retry. I wrote a small stateful mock instead, so the
 real flows work end to end. Every rule the contract describes is actually
 enforced: the lifecycle, idempotency, `If-Match`, and pagination.
 
-## Node.js and Fastify, with requests validated from the contract
+## Node.js and Fastify, with routes and validation generated from the contract
 
 - **Fastify does the HTTP plumbing:** routing, JSON body parsing with a size
   limit, CORS (`@fastify/cors`), request IDs and logging (pino). `app.js`
-  holds a table of routes, one handler per operation, and one error handler
-  that turns everything into an RFC 9457 problem.
-- **Requests are checked against `openapi.yaml` itself.** `contract.js` reads
-  the spec at start-up and hands each route its request schemas. Fastify
-  validates headers, query strings and JSON bodies against them with Ajv
+  holds one handler per operation and one error handler that turns everything
+  into an RFC 9457 problem.
+- **The routes are generated from `openapi.yaml`** by `fastify-openapi-glue`.
+  For each operation in the spec it registers a route with the spec's path,
+  method and schemas, and asks `app.js` for the handler with that
+  `operationId`. The required scope is read from the operation's `security`,
+  and the `/v1` prefix from `servers`.
+  - An operation in the spec with no handler stops the server from starting,
+    and the plugin checks the spec itself at start-up.
+  - Responses are written from the contract's schemas too (Fastify's
+    serialiser), so a field the contract doesn't declare never reaches a
+    client.
+- **Requests are checked against `openapi.yaml` itself.** Fastify validates
+  headers, query strings and JSON bodies against the route's schemas with Ajv
   before a handler runs.
   - Fastify's default validator settings are replaced on purpose. By default
     it silently drops unknown body fields and converts body values to the
@@ -178,9 +187,20 @@ enforced: the lifecycle, idempotency, `If-Match`, and pagination.
     `placedFrom` < `placedTo` (it compares two fields).
   - Path parameters are not validated on purpose. An order ID that isn't a
     UUID is an order that doesn't exist, so it gets `404`, as the contract says.
-- **This costs dependencies:** six direct ones (`fastify`, `@fastify/cors`,
-  `ajv`, `ajv-formats`, `yaml`, `fast-json-stable-stringify`) and about 50
-  packages in total once theirs are counted. They need an `npm install`, and
+- **Where I don't use the plugin as it comes:**
+  - It can check scopes itself (`securityHandlers`), but only after the body
+    has been read and validated. Here the token is checked first, in an
+    `onRequest` hook, so a caller without a valid token gets `401` or `403`
+    whatever else is wrong with the request.
+  - With a custom validator, Fastify no longer lower-cases the header names in
+    a schema, so `contract.js` does it (Node lower-cases incoming headers).
+  - At start-up the plugin warns that there is no parser for
+    `application/problem+json`. It looks at response media types as well as
+    request ones; the warning is harmless.
+- **This costs dependencies:** seven direct ones (`fastify`, `@fastify/cors`,
+  `fastify-openapi-glue`, `ajv`, `ajv-formats`, `yaml`,
+  `fast-json-stable-stringify`) and about 55 packages in total once theirs
+  are counted. They need an `npm install`, and
   they are third-party code to audit and upgrade.
 - **Without dependencies, all of this has to be done by hand.** My first
   version did that, on `node:http` alone: its own router, body parser, CORS
@@ -205,9 +225,6 @@ enforced: the lifecycle, idempotency, `If-Match`, and pagination.
     the path but never the query string.
 - **The service is about 1,050 lines in twelve small files,** so anyone can
   read all of it.
-- **Trade-off:** the routes are still declared by hand in `app.js`. A plugin
-  such as `fastify-openapi-glue` would generate them from the spec as well. I
-  would add that at a larger scale.
 
 ## How it's structured
 
@@ -315,8 +332,12 @@ times and confirmed each change made at least one test fail:
 - never released a key after a failed create
 - bumped the version on a no-op update
 - made the cursor repeat the last row of the previous page
-- leaked the internal `version` field in order responses
+- returned a `status` value outside the contract's enum
 - answered an unknown order with a status the contract doesn't list (`410`)
+
+An eighth change, leaking the internal `version` field in order responses,
+no longer fails a test, because it can no longer happen: Fastify writes
+responses from the contract's schemas and leaves the field out.
 
 ## What I'd do next
 

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { createApp } from "../src/app.js";
-import { SPEC_URL, loadContract, validatorCompiler } from "../src/contract.js";
+import { SPEC_URL } from "../src/contract.js";
 import { fingerprint } from "../src/fingerprint.js";
 import { IdempotencyStore } from "../src/idempotencyStore.js";
 import {
@@ -213,21 +213,29 @@ describe("request validation from openapi.yaml", () => {
     }
   });
 
-  it("follows the contract: changing a schema changes what is accepted", () => {
+  it("follows the contract: changing a schema changes what is accepted", async () => {
     const folder = mkdtempSync(join(tmpdir(), "order-api-"));
     const copy = join(folder, "openapi.yaml");
     const original = readFileSync(SPEC_URL, "utf8");
     writeFileSync(copy, original.replace("maxLength: 64", "maxLength: 3"));
+    const stricter = createApp({ logger: false, specUrl: pathToFileURL(copy) });
     try {
-      const accepts = (contract) =>
-        validatorCompiler({
-          schema: contract.createOrder.schema.body,
-          httpPart: "body",
-        })({ customerId: "CUST-1001" });
+      const request = {
+        method: "POST",
+        url: "/v1/orders",
+        headers: {
+          authorization: "Bearer dev-storefront",
+          "idempotency-key": randomUUID(),
+        },
+        payload: { customerId: "CUST-1001" },
+      };
+      assert.equal((await fastify.inject(request)).statusCode, 201);
 
-      assert.equal(accepts(loadContract()), true);
-      assert.equal(accepts(loadContract(pathToFileURL(copy))), false);
+      const res = await stricter.fastify.inject(request);
+      assert.equal(res.statusCode, 400);
+      assert.equal(res.json().errors[0].field, "customerId");
     } finally {
+      await stricter.fastify.close();
       rmSync(folder, { recursive: true });
     }
   });
