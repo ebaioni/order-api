@@ -223,7 +223,8 @@ src/
   pagination.js         keyset cursor pagination
   fingerprint.js        SHA-256 of a request body, ignoring key order
   problems.js           RFC 9457 error catalogue
-  seed.js / config.js   sample data and dev tokens
+  seed.js               sample orders, dated relative to today
+  devTokens.js          the fixed development tokens and their scopes
 postman/                a Postman collection: happy path, errors, mock helpers
 test/
   contract.test.js      HTTP-level behaviour; runs against the mock or BASE_URL

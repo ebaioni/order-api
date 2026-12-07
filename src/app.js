@@ -10,13 +10,13 @@ import cors from "@fastify/cors";
 import Fastify, { LogController } from "fastify";
 import openapiGlue from "fastify-openapi-glue";
 import { createAuthenticator } from "./auth.js";
-import { DEV_TOKENS } from "./config.js";
 import {
   SPEC_URL,
   loadSpec,
   toFieldErrors,
   validatorCompiler,
 } from "./contract.js";
+import { DEV_TOKENS } from "./devTokens.js";
 import { fingerprint } from "./fingerprint.js";
 import { IdempotencyStore } from "./idempotencyStore.js";
 import { OrderStore, etagOf, toOrderResource } from "./orderStore.js";
