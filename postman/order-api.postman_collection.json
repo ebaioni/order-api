@@ -1,0 +1,969 @@
+{
+  "info": {
+    "name": "Order API (mock)",
+    "description": "Requests for the mock Order API. Start the mock with `npm start`, then run the folders from top to bottom, by hand or with the Collection Runner.\n\nSet by you: `baseUrl`, `token`, `readOnlyToken`, `expiredToken`. Filled in by the scripts as you go: `idempotencyKey`, `orderId`, `etag`, `nextCursor`, `placedFrom`, `placedTo`.\n\nEvery request sends `Authorization: Bearer {{token}}`, set once on the collection. Only the three requests that show an auth error override it.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "token",
+      "value": "dev-storefront"
+    },
+    {
+      "key": "readOnlyToken",
+      "value": "dev-reporting"
+    },
+    {
+      "key": "expiredToken",
+      "value": "dev-expired"
+    },
+    {
+      "key": "idempotencyKey",
+      "value": ""
+    },
+    {
+      "key": "orderId",
+      "value": ""
+    },
+    {
+      "key": "etag",
+      "value": ""
+    },
+    {
+      "key": "nextCursor",
+      "value": ""
+    },
+    {
+      "key": "placedFrom",
+      "value": ""
+    },
+    {
+      "key": "placedTo",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Happy path",
+      "description": "The main flow, in order: create an order, retry the create safely, read the order, confirm it, then search. Each request saves what the next one needs.",
+      "item": [
+        {
+          "name": "Reset the mock",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", () => {",
+                  "  pm.response.to.have.status(204);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/__mock/reset",
+              "host": ["{{baseUrl}}"],
+              "path": ["__mock", "reset"]
+            },
+            "description": "Clears all orders and idempotency keys and loads the seven sample orders again, so the run starts from a known state. This is a mock-only endpoint, outside the contract."
+          }
+        },
+        {
+          "name": "Create an order",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// One key per new order. \"Retry the create\" reuses it.",
+                  "pm.collectionVariables.set(",
+                  "  \"idempotencyKey\",",
+                  "  pm.variables.replaceIn(\"{{$guid}}\"),",
+                  ");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "const order = pm.response.json();",
+                  "",
+                  "pm.test(\"New order is PENDING\", () => {",
+                  "  pm.expect(order.status).to.eql(\"PENDING\");",
+                  "});",
+                  "",
+                  "pm.test(\"Location points to the new order\", () => {",
+                  "  pm.expect(pm.response.headers.get(\"Location\")).to.eql(",
+                  "    \"/v1/orders/\" + order.orderId,",
+                  "  );",
+                  "});",
+                  "",
+                  "// Saved for the requests that follow.",
+                  "pm.collectionVariables.set(\"orderId\", order.orderId);",
+                  "pm.collectionVariables.set(\"etag\", pm.response.headers.get(\"ETag\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"CUST-1001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "orders"]
+            },
+            "description": "Creates an order for CUST-1001. The pre-request script makes a new Idempotency-Key; the tests save the new `orderId` and `ETag` for the requests that follow."
+          }
+        },
+        {
+          "name": "Retry the create (replay)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", () => {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "pm.test(\"Response is marked as a replay\", () => {",
+                  "  pm.expect(pm.response.headers.get(\"Idempotent-Replayed\")).to.eql(\"true\");",
+                  "});",
+                  "",
+                  "pm.test(\"It is the same order, not a second one\", () => {",
+                  "  pm.expect(pm.response.json().orderId).to.eql(",
+                  "    pm.collectionVariables.get(\"orderId\"),",
+                  "  );",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"CUST-1001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "orders"]
+            },
+            "description": "Sends the same key and the same body again, as a client would after a timeout. The server returns the stored response with `Idempotent-Replayed: true` and does not create a second order."
+          }
+        },
+        {
+          "name": "Get the order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"It is the order that was created\", () => {",
+                  "  pm.expect(pm.response.json().orderId).to.eql(",
+                  "    pm.collectionVariables.get(\"orderId\"),",
+                  "  );",
+                  "});",
+                  "",
+                  "pm.test(\"Response has an ETag\", () => {",
+                  "  pm.response.to.have.header(\"ETag\");",
+                  "});",
+                  "",
+                  "pm.collectionVariables.set(\"etag\", pm.response.headers.get(\"ETag\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/orders/{{orderId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "orders", "{{orderId}}"]
+            },
+            "description": "Reads the order back by ID. The response carries an `ETag`, which the next request sends as `If-Match`."
+          }
+        },
+        {
+          "name": "Confirm the order (If-Match)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Order is now CONFIRMED\", () => {",
+                  "  pm.expect(pm.response.json().status).to.eql(\"CONFIRMED\");",
+                  "});",
+                  "",
+                  "// The update changed the ETag. Keep the new one.",
+                  "pm.collectionVariables.set(\"etag\", pm.response.headers.get(\"ETag\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "If-Match",
+                "value": "{{etag}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"CONFIRMED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/orders/{{orderId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "orders", "{{orderId}}", "status"]
+            },
+            "description": "Moves the order from PENDING to CONFIRMED. `If-Match` carries the ETag from the last read, so the update only goes through if nobody else changed the order in between."
+          }
+        },
+        {
+          "name": "Search by customer and date range",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// The sample orders are dated relative to today, so the range is too:",
+                  "// from 30 days ago to this time tomorrow, as RFC 3339 in UTC.",
+                  "const DAY = 24 * 60 * 60 * 1000;",
+                  "const now = Date.now();",
+                  "pm.collectionVariables.set(",
+                  "  \"placedFrom\",",
+                  "  new Date(now - 30 * DAY).toISOString(),",
+                  ");",
+                  "pm.collectionVariables.set(\"placedTo\", new Date(now + DAY).toISOString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "const from = new Date(pm.collectionVariables.get(\"placedFrom\"));",
+                  "const to = new Date(pm.collectionVariables.get(\"placedTo\"));",
+                  "",
+                  "pm.test(\"Found orders, all for CUST-1001 and inside the date range\", () => {",
+                  "  pm.expect(body.data.length).to.be.above(0);",
+                  "  body.data.forEach((order) => {",
+                  "    const placed = new Date(order.placementDate);",
+                  "    pm.expect(order.customerId).to.eql(\"CUST-1001\");",
+                  "    pm.expect(placed >= from && placed < to).to.eql(true);",
+                  "  });",
+                  "});",
+                  "",
+                  "// nextCursor is null on the last page. It is saved as an empty string then.",
+                  "pm.collectionVariables.set(\"nextCursor\", body.page.nextCursor || \"\");"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/orders?customerId=CUST-1001&placedFrom={{placedFrom}}&placedTo={{placedTo}}&limit=2",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "orders"],
+              "query": [
+                {
+                  "key": "customerId",
+                  "value": "CUST-1001"
+                },
+                {
+                  "key": "placedFrom",
+                  "value": "{{placedFrom}}",
+                  "description": "Inclusive. Set by the pre-request script."
+                },
+                {
+                  "key": "placedTo",
+                  "value": "{{placedTo}}",
+                  "description": "Exclusive. Set by the pre-request script."
+                },
+                {
+                  "key": "limit",
+                  "value": "2",
+                  "description": "Small on purpose, so there is a second page."
+                }
+              ]
+            },
+            "description": "Finds the orders of CUST-1001 placed in the last 30 days, two per page. `placedFrom` is inclusive and `placedTo` is exclusive; the pre-request script works both out from today's date."
+          }
+        },
+        {
+          "name": "Get the next page",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// No cursor means the previous page was the last one.",
+                  "if (!pm.collectionVariables.get(\"nextCursor\")) {",
+                  "  pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "",
+                  "pm.test(\"The page has orders\", () => {",
+                  "  pm.expect(body.data.length).to.be.above(0);",
+                  "});",
+                  "",
+                  "pm.collectionVariables.set(\"nextCursor\", body.page.nextCursor || \"\");"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/orders?customerId=CUST-1001&placedFrom={{placedFrom}}&placedTo={{placedTo}}&limit=2&cursor={{nextCursor}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "orders"],
+              "query": [
+                {
+                  "key": "customerId",
+                  "value": "CUST-1001"
+                },
+                {
+                  "key": "placedFrom",
+                  "value": "{{placedFrom}}",
+                  "description": "Same value as in the search."
+                },
+                {
+                  "key": "placedTo",
+                  "value": "{{placedTo}}",
+                  "description": "Same value as in the search."
+                },
+                {
+                  "key": "limit",
+                  "value": "2"
+                },
+                {
+                  "key": "cursor",
+                  "value": "{{nextCursor}}",
+                  "description": "page.nextCursor from the previous page."
+                }
+              ]
+            },
+            "description": "Sends the same filters plus the `cursor` from the previous page. It is skipped when the search had no further page; send it again to walk through the remaining pages."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Errors",
+      "description": "The main error responses, one request each. None of them changes the saved variables or the order, so they can be sent in any order. The 422, 409 and 412 requests use the key and the order from the Happy path, so run that folder first.",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Runs after every request in this folder.",
+              "pm.test(\"Error body is application/problem+json\", () => {",
+              "  pm.expect(pm.response.headers.get(\"Content-Type\")).to.eql(",
+              "    \"application/problem+json\",",
+              "  );",
+              "});"
+            ]
+          }
+        }
+      ],
+      "item": [
+        {
+          "name": "No token (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 401\", () => {",
+                  "  pm.response.to.have.status(401);",
+                  "});",
+                  "",
+                  "pm.test(\"Problem type is unauthorized\", () => {",
+                  "  pm.expect(pm.response.json().type).to.include(\"unauthorized\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "orders"]
+            },
+            "description": "A request without an Authorization header. The API answers 401 before it looks at anything else."
+          }
+        },
+        {
+          "name": "Expired token (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 401\", () => {",
+                  "  pm.response.to.have.status(401);",
+                  "});",
+                  "",
+                  "pm.test(\"WWW-Authenticate says invalid_token\", () => {",
+                  "  pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.include(",
+                  "    \"invalid_token\",",
+                  "  );",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{expiredToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "orders"]
+            },
+            "description": "Uses the `dev-expired` token, which the mock always rejects. The `WWW-Authenticate` header says `invalid_token`, which is the cue for a client to get a new token."
+          }
+        },
+        {
+          "name": "Read-only token on create (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 403\", () => {",
+                  "  pm.response.to.have.status(403);",
+                  "});",
+                  "",
+                  "pm.test(\"Problem type is insufficient-scope\", () => {",
+                  "  pm.expect(pm.response.json().type).to.include(\"insufficient-scope\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{readOnlyToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"CUST-1001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "orders"]
+            },
+            "description": "Tries to create an order with the `dev-reporting` token, which only has the `orders:read` scope. The token is valid, so the answer is 403 and not 401."
+          }
+        },
+        {
+          "name": "Missing Idempotency-Key (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", () => {",
+                  "  pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"The error names the missing header\", () => {",
+                  "  pm.expect(pm.response.json().errors[0].field).to.eql(\"Idempotency-Key\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"CUST-1001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "orders"]
+            },
+            "description": "A create without the Idempotency-Key header. The header is required, so the API refuses the request instead of risking a duplicate order on retry."
+          }
+        },
+        {
+          "name": "Invalid body (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", () => {",
+                  "  pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"The error names the customerId field\", () => {",
+                  "  pm.expect(pm.response.json().errors[0].field).to.eql(\"customerId\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "orders"]
+            },
+            "description": "A create with an empty `customerId`. The `errors` list in the response names each field that is wrong. The key is a throwaway one, so the saved key is left alone."
+          }
+        },
+        {
+          "name": "Same key, different body (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 422\", () => {",
+                  "  pm.response.to.have.status(422);",
+                  "});",
+                  "",
+                  "pm.test(\"Problem type is idempotency-key-reused\", () => {",
+                  "  pm.expect(pm.response.json().type).to.include(\"idempotency-key-reused\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"CUST-2002\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "orders"]
+            },
+            "description": "Reuses the Idempotency-Key from the Happy path with another customer. A key belongs to one request, so the API answers 422 and creates nothing."
+          }
+        },
+        {
+          "name": "Unknown order (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", () => {",
+                  "  pm.response.to.have.status(404);",
+                  "});",
+                  "",
+                  "pm.test(\"Problem type is not-found\", () => {",
+                  "  pm.expect(pm.response.json().type).to.include(\"not-found\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/orders/00000000-0000-0000-0000-000000000000",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "orders", "00000000-0000-0000-0000-000000000000"]
+            },
+            "description": "Asks for an order ID that does not exist."
+          }
+        },
+        {
+          "name": "Illegal status move (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 409\", () => {",
+                  "  pm.response.to.have.status(409);",
+                  "});",
+                  "",
+                  "pm.test(\"Problem type is invalid-transition\", () => {",
+                  "  pm.expect(pm.response.json().type).to.include(\"invalid-transition\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"DELIVERED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/orders/{{orderId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "orders", "{{orderId}}", "status"]
+            },
+            "description": "Tries to mark the order from the Happy path as DELIVERED. It has not been shipped yet, and the lifecycle does not allow skipping a step."
+          }
+        },
+        {
+          "name": "Stale ETag (412)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 412\", () => {",
+                  "  pm.response.to.have.status(412);",
+                  "});",
+                  "",
+                  "pm.test(\"Problem type is precondition-failed\", () => {",
+                  "  pm.expect(pm.response.json().type).to.include(\"precondition-failed\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "If-Match",
+                "value": "\"1\""
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"SHIPPED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/v1/orders/{{orderId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["v1", "orders", "{{orderId}}", "status"]
+            },
+            "description": "Tries to ship the order with `If-Match: \"1\"`, the ETag it had when it was created. Confirming it in the Happy path changed the ETag, so the API refuses a move that would otherwise be allowed."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mock helpers",
+      "description": "Conveniences of the mock for the front-end team. They are served from the root, not under /v1, they do not check the token, and they are not part of the contract.",
+      "item": [
+        {
+          "name": "Health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Body says ok\", () => {",
+                  "  pm.expect(pm.response.json().status).to.eql(\"ok\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            },
+            "description": "Checks that the mock is up."
+          }
+        },
+        {
+          "name": "Reset",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", () => {",
+                  "  pm.response.to.have.status(204);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/__mock/reset",
+              "host": ["{{baseUrl}}"],
+              "path": ["__mock", "reset"]
+            },
+            "description": "Clears all orders and idempotency keys and loads the sample orders again. The saved `orderId` no longer exists afterwards, so run the Happy path again before the Errors folder."
+          }
+        },
+        {
+          "name": "Download the spec",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Body is the OpenAPI document\", () => {",
+                  "  pm.expect(pm.response.text()).to.include(\"openapi: 3.1.0\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/openapi.yaml",
+              "host": ["{{baseUrl}}"],
+              "path": ["openapi.yaml"]
+            },
+            "description": "Returns the OpenAPI contract the mock was built from, as YAML."
+          }
+        }
+      ]
+    }
+  ]
+}

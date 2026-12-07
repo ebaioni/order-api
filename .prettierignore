@@ -1,0 +1,4 @@
+node_modules
+package-lock.json
+# Markdown stays hand-written: Prettier pads tables to the widest cell.
+*.md

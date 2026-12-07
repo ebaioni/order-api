@@ -1,0 +1,36 @@
+{
+  "name": "megt-order-api-mock",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Contract-first mock of the Order Management API: in-memory, requests validated from the contract.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/*.test.js",
+    "test:contract": "node --test test/contract.test.js",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "lint:spec": "redocly lint openapi.yaml",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "npm run format:check && npm run lint && npm run lint:spec && npm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@redocly/cli": "2.87.0",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.1.9",
+    "globals": "17.15.0",
+    "prettier": "3.10.2"
+  },
+  "dependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "fast-json-stable-stringify": "2.1.0",
+    "yaml": "2.9.1"
+  }
+}

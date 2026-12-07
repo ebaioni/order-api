@@ -1,0 +1,9 @@
+# Rules for `npm run lint:spec`. The recommended set is the default; naming it
+# here makes the choice explicit.
+extends:
+  - recommended
+
+rules:
+  # The only server in this contract is the local mock, so localhost is the
+  # correct URL. Turn this back on when a real environment is added.
+  no-server-example.com: off
