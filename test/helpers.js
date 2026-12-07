@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { createServer } from "node:http";
 import { createApp } from "../src/app.js";
 
 // Tokens for the target under test. The defaults are the mock's dev tokens; set
@@ -23,14 +22,13 @@ export async function startTarget(appOptions = {}) {
       close: async () => {},
     };
   }
-  const app = createApp({ logger: () => {}, ...appOptions });
-  const server = createServer(app.handler);
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const app = createApp({ logger: false, ...appOptions });
+  await app.fastify.listen({ port: 0, host: "127.0.0.1" });
   return {
-    baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
+    baseUrl: `http://127.0.0.1:${app.fastify.server.address().port}/v1`,
     external: false,
     app,
-    close: () => new Promise((resolve) => server.close(resolve)),
+    close: () => app.fastify.close(),
   };
 }
 

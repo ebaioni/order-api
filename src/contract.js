@@ -1,8 +1,8 @@
-// Turns openapi.yaml into request validators.
+// Turns openapi.yaml into the request schemas Fastify validates against.
 //
-// The schemas in the contract are compiled once, at start-up, with Ajv
-// (JSON Schema validator). A request rule is therefore
-// written in one place, the contract, and the mock cannot drift away from it.
+// The schemas in the contract are compiled with Ajv (the JSON Schema validator
+// Fastify itself uses). A request rule is therefore written in one place, the
+// contract, and the mock cannot drift away from it.
 
 import { readFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020.js"; // OpenAPI 3.1 schemas are JSON Schema 2020-12
@@ -77,25 +77,28 @@ function toFieldError(error, label) {
 }
 
 /**
- * Compiles a schema into (data) => [{ field, message }], empty when valid.
+ * Ajv errors -> the [{ field, message }] list the API returns in a 400.
  * `label` turns a property name into the name the client used.
  */
-function compile(ajv, schema, label = (name) => name) {
-  const validate = ajv.compile(schema);
-  return (data) => {
-    if (validate(data)) {
-      return [];
+export function toFieldErrors(ajvErrors, label = (name) => name) {
+  // A field can break several rules at once; the first message is enough.
+  const byField = new Map();
+  for (const error of ajvErrors) {
+    const fieldError = toFieldError(error, label);
+    if (!byField.has(fieldError.field)) {
+      byField.set(fieldError.field, fieldError);
     }
-    // A field can break several rules at once; the first message is enough.
-    const byField = new Map();
-    for (const error of validate.errors) {
-      const fieldError = toFieldError(error, label);
-      if (!byField.has(fieldError.field)) {
-        byField.set(fieldError.field, fieldError);
-      }
-    }
-    return [...byField.values()];
-  };
+  }
+  return [...byField.values()];
+}
+
+/**
+ * Fastify calls this once per route and request part to turn a schema into a
+ * validator. It replaces Fastify's default compiler, which would silently
+ * drop unknown body fields and convert body values to the expected type.
+ */
+export function validatorCompiler({ schema, httpPart }) {
+  return (httpPart === "body" ? bodyAjv : textAjv).compile(schema);
 }
 
 /** Builds one object schema from an operation's parameters in a location ("query" or "header"). */
@@ -118,8 +121,9 @@ function parametersSchema(parameters, location) {
 }
 
 /**
- * Reads the contract and returns, per operationId, validators for the request
- * headers, the query string and (when the operation has one) the JSON body.
+ * Reads the contract and returns, per operationId:
+ * - `schema`: the request schemas, in the shape of Fastify's route `schema` option;
+ * - `headerName`: maps a lower-cased header name back to the contract's spelling.
  *
  * Path parameters are left out on purpose: an order ID that is not a UUID is
  * an order that does not exist, which is a 404 and not a 400.
@@ -147,13 +151,12 @@ export function loadContract(url = SPEC_URL) {
         operation.requestBody?.content["application/json"].schema;
 
       operations[operation.operationId] = {
-        headers: compile(
-          textAjv,
-          parametersSchema(parameters, "header"),
-          (name) => headerNames.get(name) ?? name,
-        ),
-        query: compile(textAjv, parametersSchema(parameters, "query")),
-        body: bodySchema && compile(bodyAjv, bodySchema),
+        schema: {
+          headers: parametersSchema(parameters, "header"),
+          querystring: parametersSchema(parameters, "query"),
+          ...(bodySchema && { body: bodySchema }),
+        },
+        headerName: (name) => headerNames.get(name) ?? name,
       };
     }
   }

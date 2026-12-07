@@ -155,12 +155,21 @@ status change, or test a retry. I wrote a small stateful mock instead, so the
 real flows work end to end. Every rule the contract describes is actually
 enforced: the lifecycle, idempotency, `If-Match`, and pagination.
 
-## Node.js, with requests validated from the contract
+## Node.js and Fastify, with requests validated from the contract
 
+- **Fastify does the HTTP plumbing:** routing, JSON body parsing with a size
+  limit, CORS (`@fastify/cors`), request IDs and logging (pino). `app.js`
+  holds a table of routes, one handler per operation, and one error handler
+  that turns everything into an RFC 9457 problem.
 - **Requests are checked against `openapi.yaml` itself.** `contract.js` reads
-  the spec at start-up and compiles its schemas with Ajv, the JSON Schema
-  validator most Node frameworks use (Fastify included). Headers, query
-  strings and JSON bodies are validated by those compiled schemas.
+  the spec at start-up and hands each route its request schemas. Fastify
+  validates headers, query strings and JSON bodies against them with Ajv
+  before a handler runs.
+  - Fastify's default validator settings are replaced on purpose. By default
+    it silently drops unknown body fields and converts body values to the
+    expected type; this API must reject both, so bodies are validated
+    strictly. Query strings and headers arrive as text, so only those are
+    converted (`limit=20` becomes the number 20).
   - A rule is written once, in the contract. Change a schema and the mock's
     behaviour changes with it; a unit test proves this on a modified copy of
     the spec.
@@ -169,27 +178,37 @@ enforced: the lifecycle, idempotency, `If-Match`, and pagination.
     `placedFrom` < `placedTo` (it compares two fields).
   - Path parameters are not validated on purpose. An order ID that isn't a
     UUID is an order that doesn't exist, so it gets `404`, as the contract says.
-- **This costs three of the four runtime dependencies:** `ajv`, `ajv-formats` (the
-  `date-time` and `uuid` formats) and `yaml`. They need an `npm install`, and
+- **This costs dependencies:** six direct ones (`fastify`, `@fastify/cors`,
+  `ajv`, `ajv-formats`, `yaml`, `fast-json-stable-stringify`) and about 50
+  packages in total once theirs are counted. They need an `npm install`, and
   they are third-party code to audit and upgrade.
-- **Without dependencies, this validation has to be done by hand.** My first
-  version did that: a hand-written validator that mirrored the schemas. It ran
-  with no install, but the same rule lived in two places, and only the tests
-  could tell when they disagreed. I judged drift from the contract to be the
-  bigger risk for a mock whose whole purpose is to match the contract.
-- **Nearly everything else is still Node's standard library:** `node:http`,
-  `node:crypto`, and `node:test`. The service is about 1,100 lines in thirteen
-  small files, so anyone can read all of it.
-- **Trade-off:** routing is still written by hand. A framework (Fastify with
-  its OpenAPI plugins) would generate that from the spec as well. At a larger
-  scale I would move to one, and validate every test response against the
-  schemas.
+- **Without dependencies, all of this has to be done by hand.** My first
+  version did that, on `node:http` alone: its own router, body parser, CORS
+  headers and a validator that mirrored the schemas. It ran with no install,
+  but it was plumbing that every framework already provides, and the
+  validation rules lived in two places, where only the tests could tell when
+  they disagreed. I judged both to be worse than depending on a mainstream
+  framework.
+- **A few of Fastify's defaults are overridden so the contract still holds:**
+  - A wrong `Content-Type` (Fastify: `415`) and an oversized body (`413`) are
+    answered with `400`, the only client-error code the contract lists for a
+    bad request.
+  - A known path with the wrong method gets `405` with an `Allow` header,
+    where Fastify would answer `404`.
+  - Fastify's two log lines per request are replaced by one, which contains
+    the path but never the query string.
+- **The service is about 1,050 lines in twelve small files,** so anyone can
+  read all of it.
+- **Trade-off:** the routes are still declared by hand in `app.js`. A plugin
+  such as `fastify-openapi-glue` would generate them from the spec as well. I
+  would add that, and validate every test response against the schemas, at a
+  larger scale.
 
 ## How it's structured
 
 - **`createApp()` builds an isolated instance without opening a port.** Each
   test gets fresh state on a random port, so tests can't interfere with each other.
-- **Clock, latency, tokens, and logger are injected.** That makes time-dependent
+- **Clock, latency, tokens, and logger settings are injected.** That makes time-dependent
   rules (the future-date check, idempotency TTL) testable without waiting.
 - **The stores are the domain layer and HTTP stays in `app.js`.** Errors are
   thrown as RFC 9457 problems and rendered in one place.

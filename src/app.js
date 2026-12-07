@@ -1,36 +1,59 @@
-// The mock Order API: routing plus one handler per operation in openapi.yaml.
-// createApp() has no side effects (no port, no timers), so tests can build as
-// many isolated instances as they like.
+// The mock Order API on Fastify: one route per operation in openapi.yaml.
+// createApp() does not open a port, so tests can build as many isolated
+// instances as they like.
 
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
+import cors from "@fastify/cors";
+import Fastify, { LogController } from "fastify";
 import { createAuthenticator } from "./auth.js";
 import { DEV_TOKENS, SCOPES } from "./config.js";
-import { SPEC_URL } from "./contract.js";
-import { fingerprint } from "./fingerprint.js";
 import {
-  applyCors,
-  readJsonBody,
-  requestIdFrom,
-  sendEmpty,
-  sendJson,
-  sendPreflight,
-  sendProblem,
-} from "./http.js";
+  SPEC_URL,
+  contract,
+  toFieldErrors,
+  validatorCompiler,
+} from "./contract.js";
+import { fingerprint } from "./fingerprint.js";
 import { IdempotencyStore } from "./idempotencyStore.js";
 import { OrderStore, etagOf, toOrderResource } from "./orderStore.js";
 import { decodeCursor, encodeCursor, paginate } from "./pagination.js";
 import { ProblemError, problems } from "./problems.js";
 import { seedOrders } from "./seed.js";
-import {
-  validateCreateOrder,
-  validateCreateOrderHeaders,
-  validateSearchQuery,
-  validateStatusUpdate,
-} from "./validation.js";
+import { validateCreateOrder, validateSearchQuery } from "./validation.js";
 
-const jsonLogger = (entry) =>
-  process.stdout.write(`${JSON.stringify(entry)}\n`);
+const MAX_BODY_BYTES = 64 * 1024;
+const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+
+/** Uses the caller's X-Request-Id if it's reasonable, otherwise generates one. */
+function requestIdFrom(req) {
+  const incoming = req.headers["x-request-id"];
+  return typeof incoming === "string" && /^[\x21-\x7e]{1,128}$/.test(incoming)
+    ? incoming
+    : randomUUID();
+}
+
+/** Turns what a request threw into an RFC 9457 problem. Returns undefined for a bug. */
+function toProblem(error, request) {
+  if (error instanceof ProblemError) {
+    return error;
+  }
+  if (error.validation) {
+    // The request did not match the contract's schema.
+    const label =
+      error.validationContext === "headers"
+        ? request.routeOptions.config.headerName
+        : undefined;
+    return problems.validation(toFieldErrors(error.validation, label));
+  }
+  if (error.code?.startsWith("FST_ERR_CTP_")) {
+    // Fastify could not read the body: bad JSON, wrong Content-Type, too
+    // large. The contract answers all of these with 400.
+    return problems.badRequest(error.message);
+  }
+  return undefined;
+}
 
 export function createApp({
   tokens = DEV_TOKENS,
@@ -38,7 +61,7 @@ export function createApp({
   latencyMs = 0, // artificial delay, so the UI's loading states (and 409 in-flight) can be seen
   seed = false,
   corsOrigin = "*",
-  logger = jsonLogger,
+  logger = true, // Fastify's logger option: true, false, or pino settings
 } = {}) {
   const orders = new OrderStore();
   const idempotency = new IdempotencyStore({ now: () => now().getTime() });
@@ -54,30 +77,104 @@ export function createApp({
   }
   reset();
 
-  // ---- Handlers: (ctx) => void, where ctx = { req, res, url, params, requestId, principal } ----
+  const app = Fastify({
+    logger,
+    logController: new LogController({
+      disableRequestLogging: true, // replaced by the single line in onResponse below
+      requestIdLogLabel: "requestId",
+    }),
+    genReqId: requestIdFrom,
+    bodyLimit: MAX_BODY_BYTES,
+  });
+  app.setValidatorCompiler(validatorCompiler);
+  app.decorateRequest("principal", null);
 
-  async function createOrder(ctx) {
-    const principal = (ctx.principal = authenticate(ctx.req, SCOPES.WRITE));
+  // CORS: the front-end dev server (e.g. localhost:3000) calls the mock on
+  // another origin. "*" is safe here because auth uses an Authorization
+  // header, not cookies.
+  app.register(cors, {
+    origin: corsOrigin,
+    methods: ["GET", "POST", "PUT"],
+    allowedHeaders: [
+      "Authorization",
+      "Content-Type",
+      "Idempotency-Key",
+      "If-Match",
+      "X-Request-Id",
+    ],
+    exposedHeaders: [
+      "ETag",
+      "Location",
+      "Idempotent-Replayed",
+      "X-Request-Id",
+      "Retry-After",
+      "WWW-Authenticate",
+    ],
+    maxAge: 600,
+  });
 
-    const key = validateCreateOrderHeaders(ctx.req.headers);
-    const body = await readJsonBody(ctx.req);
+  app.addHook("onRequest", async (request, reply) => {
+    reply.header("X-Request-Id", request.id);
+  });
 
-    // Check the key before validating: a replay must return the original result,
-    // even if re-validating now would give a different answer (e.g. time has moved on).
-    const replay = idempotency.begin(
-      principal.clientId,
-      key,
-      fingerprint(body),
+  // One structured line per request. Only the path is logged: query strings
+  // can contain customer IDs, and tokens are never logged.
+  app.addHook("onResponse", async (request, reply) => {
+    request.log.info(
+      {
+        method: request.method,
+        path: request.url.split("?")[0],
+        status: reply.statusCode,
+        durationMs: Math.round(reply.elapsedTime),
+        clientId: request.principal?.clientId,
+      },
+      "request",
     );
+  });
+
+  // Every error leaves through here, as an RFC 9457 problem.
+  app.setErrorHandler((error, request, reply) => {
+    let problem = toProblem(error, request);
+    if (!problem) {
+      request.log.error({ err: error }, "unhandled error");
+      problem = problems.internal();
+    }
+    return reply
+      .code(problem.status)
+      .headers(problem.headers)
+      .type("application/problem+json")
+      .send(problem.toJSON(request.id));
+  });
+
+  app.setNotFoundHandler(() => {
+    throw problems.routeNotFound();
+  });
+
+  // Runs before the body is read, so a caller without a valid token gets 401
+  // or 403 whatever else is wrong with the request.
+  const requireScope = (scope) => async (request) => {
+    request.principal = authenticate(request, scope);
+  };
+
+  // ---- Handlers: one per operation in the contract ----
+
+  async function createOrder(request, reply) {
+    const { clientId } = request.principal;
+    const key = request.headers["idempotency-key"];
+
+    // Check the key before the time-dependent rules: a replay must return the
+    // original result, even if the clock has moved on since. (The schema
+    // check has already run. It does not depend on time, so a replay passes it again.)
+    const replay = idempotency.begin(clientId, key, fingerprint(request.body));
     if (replay) {
-      return sendJson(ctx.res, replay.status, replay.body, {
-        ...replay.headers,
-        "Idempotent-Replayed": "true",
-      });
+      return reply
+        .code(replay.status)
+        .headers({ ...replay.headers, "Idempotent-Replayed": "true" })
+        .send(replay.body);
     }
 
     try {
-      const input = validateCreateOrder(body, now());
+      const input = validateCreateOrder(request.body, now());
       await simulateLatency(); // the key stays "in flight" during this window
       const order = orders.create(input);
       const response = {
@@ -88,20 +185,20 @@ export function createApp({
           ETag: etagOf(order),
         },
       };
-      idempotency.complete(principal.clientId, key, response);
-      sendJson(ctx.res, response.status, response.body, response.headers);
+      idempotency.complete(clientId, key, response);
+      return reply
+        .code(response.status)
+        .headers(response.headers)
+        .send(response.body);
     } catch (err) {
       // Nothing was created, so free the key: the client can fix the body and retry with it.
-      idempotency.release(principal.clientId, key);
+      idempotency.release(clientId, key);
       throw err;
     }
   }
 
-  async function searchOrders(ctx) {
-    ctx.principal = authenticate(ctx.req, SCOPES.READ);
-    const { limit, cursor, ...filters } = validateSearchQuery(
-      ctx.url.searchParams,
-    );
+  async function searchOrders(request) {
+    const { limit, cursor, ...filters } = validateSearchQuery(request.query);
 
     const filterKey = fingerprint({
       customerId: filters.customerId,
@@ -117,125 +214,112 @@ export function createApp({
       limit,
       after,
     });
-    sendJson(ctx.res, 200, {
+    return {
       data: items.map(toOrderResource),
       page: {
         limit,
         nextCursor: hasMore ? encodeCursor(items.at(-1), filterKey) : null,
       },
-    });
+    };
   }
 
-  async function getOrder(ctx) {
-    ctx.principal = authenticate(ctx.req, SCOPES.READ);
+  async function getOrder(request, reply) {
     await simulateLatency();
-    const order = orders.get(ctx.params.orderId);
+    const order = orders.get(request.params.orderId);
     if (!order) {
       throw problems.orderNotFound();
     }
-    sendJson(ctx.res, 200, toOrderResource(order), { ETag: etagOf(order) });
+    return reply.header("ETag", etagOf(order)).send(toOrderResource(order));
   }
 
-  async function updateOrderStatus(ctx) {
-    ctx.principal = authenticate(ctx.req, SCOPES.WRITE);
-    const status = validateStatusUpdate(await readJsonBody(ctx.req));
+  async function updateOrderStatus(request, reply) {
     await simulateLatency();
-    // Everything below is synchronous, so the If-Match check and the write can't be interleaved.
-    const order = orders.updateStatus(ctx.params.orderId, status, {
-      ifMatch: ctx.req.headers["if-match"],
-    });
-    sendJson(ctx.res, 200, toOrderResource(order), { ETag: etagOf(order) });
+    // The store's check-and-write is synchronous, so the If-Match check and the write can't be interleaved.
+    const order = orders.updateStatus(
+      request.params.orderId,
+      request.body.status,
+      { ifMatch: request.headers["if-match"] },
+    );
+    return reply.header("ETag", etagOf(order)).send(toOrderResource(order));
   }
 
   // ---- Not part of the contract: conveniences for the front-end team ----
 
-  async function serveSpec(ctx) {
-    ctx.res.writeHead(200, { "Content-Type": "application/yaml" });
-    ctx.res.end(await readFile(SPEC_URL));
+  async function serveSpec(_request, reply) {
+    const spec = await readFile(SPEC_URL, "utf8");
+    return reply.type("application/yaml").send(spec);
   }
 
-  function health(ctx) {
-    sendJson(ctx.res, 200, { status: "ok" });
+  async function health() {
+    return { status: "ok" };
   }
 
-  function resetMock(ctx) {
+  async function resetMock(_request, reply) {
     reset();
-    sendEmpty(ctx.res, 204);
+    return reply.code(204).send();
   }
 
   // ---- Routing ----
 
   const routes = [
     {
-      path: /^\/v1\/orders$/,
-      methods: { POST: createOrder, GET: searchOrders },
+      method: "POST",
+      url: "/v1/orders",
+      operation: "createOrder",
+      scope: SCOPES.WRITE,
+      handler: createOrder,
     },
-    { path: /^\/v1\/orders\/(?<orderId>[^/]+)$/, methods: { GET: getOrder } },
     {
-      path: /^\/v1\/orders\/(?<orderId>[^/]+)\/status$/,
-      methods: { PUT: updateOrderStatus },
+      method: "GET",
+      url: "/v1/orders",
+      operation: "searchOrders",
+      scope: SCOPES.READ,
+      handler: searchOrders,
     },
-    { path: /^\/openapi\.yaml$/, methods: { GET: serveSpec } },
-    { path: /^\/health$/, methods: { GET: health } },
-    { path: /^\/__mock\/reset$/, methods: { POST: resetMock } },
+    {
+      method: "GET",
+      url: "/v1/orders/:orderId",
+      operation: "getOrder",
+      scope: SCOPES.READ,
+      handler: getOrder,
+    },
+    {
+      method: "PUT",
+      url: "/v1/orders/:orderId/status",
+      operation: "updateOrderStatus",
+      scope: SCOPES.WRITE,
+      handler: updateOrderStatus,
+    },
+    { method: "GET", url: "/openapi.yaml", handler: serveSpec },
+    { method: "GET", url: "/health", handler: health },
+    { method: "POST", url: "/__mock/reset", handler: resetMock },
   ];
 
-  async function handler(req, res) {
-    const startedAt = performance.now();
-    const requestId = requestIdFrom(req);
-    const url = new URL(req.url, "http://localhost");
-    const ctx = { req, res, url, params: {}, requestId, principal: undefined };
-
-    res.setHeader("X-Request-Id", requestId);
-    applyCors(res, corsOrigin);
-
-    // One structured line per request. Only the path is logged: query strings can
-    // contain customer IDs, and tokens are never logged.
-    res.on("finish", () =>
-      logger({
-        level: "info",
-        msg: "request",
-        requestId,
-        method: req.method,
-        path: url.pathname,
-        status: res.statusCode,
-        durationMs: Math.round(performance.now() - startedAt),
-        clientId: ctx.principal?.clientId,
-      }),
-    );
-
-    try {
-      const route = routes.find((r) => r.path.test(url.pathname));
-      if (!route) {
-        throw problems.routeNotFound();
-      }
-      ctx.params = route.path.exec(url.pathname).groups ?? {};
-
-      if (req.method === "OPTIONS") {
-        return sendPreflight(res, Object.keys(route.methods));
-      }
-      const handle = route.methods[req.method];
-      if (!handle) {
-        throw problems.methodNotAllowed(Object.keys(route.methods));
-      }
-
-      await handle(ctx);
-    } catch (err) {
-      const problem = err instanceof ProblemError ? err : problems.internal();
-      if (!(err instanceof ProblemError)) {
-        logger({
-          level: "error",
-          msg: err.message,
-          stack: err.stack,
-          requestId,
-        });
-      }
-      if (res.headersSent) {
-        return res.destroy();
-      }
-      sendProblem(res, problem, requestId);
+  for (const { method, url, operation, scope, handler } of routes) {
+    const options = { method, url, handler };
+    if (operation) {
+      // The request schemas come straight from the contract.
+      options.schema = contract[operation].schema;
+      options.config = { headerName: contract[operation].headerName };
+      options.onRequest = requireScope(scope);
     }
+    app.route(options);
   }
 
-  return { handler, orders, idempotency, reset };
+  // Fastify answers a known path with the wrong method with 404. A 405 that
+  // lists the allowed methods is more useful to a client developer.
+  for (const url of new Set(routes.map((route) => route.url))) {
+    const allowed = routes
+      .filter((route) => route.url === url)
+      .map((route) => route.method);
+    app.route({
+      method: METHODS.filter((method) => !allowed.includes(method)),
+      url,
+      handler: () => {
+        throw problems.methodNotAllowed(allowed);
+      },
+    });
+  }
+
+  return { fastify: app, orders, idempotency, reset };
 }

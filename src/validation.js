@@ -1,12 +1,9 @@
-// Request validation.
+// Request rules that a schema cannot express.
 //
-// The shape of a request (required fields, types, patterns, formats, enums,
-// limits) is checked against openapi.yaml by contract.js. This file adds only
-// what a schema cannot say: rules that depend on the current time or that
-// compare two fields. Every problem found is collected, then one 400 lists
-// them all, so a form can highlight every bad field at once.
+// By the time these run, Fastify has already checked the request against
+// openapi.yaml (required fields, types, patterns, formats, enums, limits).
+// What is left depends on the current time or compares two fields.
 
-import { contract } from "./contract.js";
 import { problems } from "./problems.js";
 
 export const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
@@ -18,12 +15,12 @@ function throwIfAny(errors) {
 }
 
 /**
- * Turns a timestamp the contract accepted into a Date. Skips fields that are
- * absent or already reported. A leap second (23:59:60) is valid RFC 3339 but
- * JavaScript cannot represent it, so it is reported here.
+ * Turns a timestamp the contract accepted into a Date. A leap second
+ * (23:59:60) is valid RFC 3339 but JavaScript cannot represent it, so it is
+ * reported here.
  */
 function toDate(field, value, errors) {
-  if (value === undefined || errors.some((error) => error.field === field)) {
+  if (value === undefined) {
     return undefined;
   }
   const date = new Date(value);
@@ -34,15 +31,9 @@ function toDate(field, value, errors) {
   return date;
 }
 
-/** POST /orders headers -> the Idempotency-Key */
-export function validateCreateOrderHeaders(headers) {
-  throwIfAny(contract.createOrder.headers(headers));
-  return headers["idempotency-key"];
-}
-
 /** POST /orders body -> { customerId, placementDate: Date } */
 export function validateCreateOrder(body, now) {
-  const errors = contract.createOrder.body(body);
+  const errors = [];
 
   const placementDate = toDate("placementDate", body.placementDate, errors);
   if (placementDate?.getTime() > now.getTime() + MAX_FUTURE_SKEW_MS) {
@@ -56,17 +47,9 @@ export function validateCreateOrder(body, now) {
   return { customerId: body.customerId, placementDate: placementDate ?? now };
 }
 
-/** PUT /orders/{id}/status body -> status */
-export function validateStatusUpdate(body) {
-  throwIfAny(contract.updateOrderStatus.body(body));
-  return body.status;
-}
-
-/** GET /orders query string -> { customerId?, placedFrom?, placedTo?, status?, limit, cursor? } */
-export function validateSearchQuery(params) {
-  const query = Object.fromEntries(params);
-  // Also turns `limit` into a number and fills in its default from the contract.
-  const errors = contract.searchOrders.query(query);
+/** GET /orders query -> { customerId?, placedFrom?, placedTo?, status?, limit, cursor? } */
+export function validateSearchQuery(query) {
+  const errors = [];
 
   const placedFrom = toDate("placedFrom", query.placedFrom, errors);
   const placedTo = toDate("placedTo", query.placedTo, errors);

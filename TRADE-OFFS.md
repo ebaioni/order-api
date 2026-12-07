@@ -53,8 +53,8 @@ orders make overselling worse.
 
 | Decision | Why | Trade-off |
 | --- | --- | --- |
-| Hand-written **stateful** mock, not generated from the spec (e.g. Prism) | A generated mock returns static examples and keeps no state. Here the real flows work: create → search, lifecycle `409`s, retries, `412`s. | More code to maintain (about 1,100 lines). |
-| Requests validated **from `openapi.yaml`** with Ajv (dependencies: `ajv`, `ajv-formats`, `yaml`) | A rule is written once, in the contract, so the mock can't drift from it. Code keeps only what a schema can't say: the 5-minute future limit and `placedFrom` < `placedTo`. | An install step, and packages to audit. **Without dependencies, this validation has to be written, and kept in step with the spec, by hand.** |
+| Hand-written **stateful** mock, not generated from the spec (e.g. Prism) | A generated mock returns static examples and keeps no state. Here the real flows work: create → search, lifecycle `409`s, retries, `412`s. | More code to maintain (about 1,050 lines). |
+| **Fastify**, with requests validated **from `openapi.yaml`** | The framework does the plumbing (routing, body parsing, CORS, request IDs, logging). A rule is written once, in the contract, so the mock can't drift from it. Code keeps only the 5-minute future limit and `placedFrom` < `placedTo`. | An install step, and about 50 packages to audit. **Without dependencies, all of this has to be written, and kept in step with the spec, by hand.** |
 | In-memory and single-threaded | Node runs one piece of JavaScript at a time, so "check `If-Match`, check the transition, write" is atomic without locks. | Doesn't carry over to several instances: the database must give the same guarantee (see §6). |
 | Harness extras outside the contract | Relative seed data, `POST /__mock/reset`, `MOCK_LATENCY_MS` for loading states and the in-flight `409`, CORS, the spec at `/openapi.yaml`, a Postman collection. | Must not leak into the real API: kept under `/__mock` and in env vars. |
 
@@ -75,5 +75,5 @@ released, no-op bumping the version, cursor repeating a row) were each caught.
 | Real storage | Postgres, indexed on `(customer_id, placement_date DESC, order_id)`, so a keyset page is an index range scan at any depth. Partition by month and archive old orders at high volume. |
 | Real identity | OAuth 2.0 client credentials: JWTs checked locally against cached keys, same scopes. Per-client rate limits at the gateway (`429` + `Retry-After`). |
 | Clients polling for changes | `OrderCreated` / `OrderStatusChanged` events via a transactional outbox, plus webhooks (R2 in Exercise 1). Reporting reads a model fed by those events. |
-| Spec drift | Requests are already validated from the spec. Next: routing generated from it too (Fastify); in CI, a breaking-change check (oasdiff) and every test response validated against the schemas. |
+| Spec drift | Requests are already validated from the spec. Next: generate the routes from it too; in CI, a breaking-change check (oasdiff) and every test response validated against the schemas. |
 | Smaller | UUIDv7 IDs, so inserts land at the end of the index. HMAC-signed cursors. `If-Match` required (`428`). |

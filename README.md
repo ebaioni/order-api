@@ -9,7 +9,7 @@ A contract-first mock of the retailer's new Order Management API.
 | What | Where |
 | --- | --- |
 | API contract (OpenAPI 3.1) | [`openapi.yaml`](openapi.yaml) |
-| Mock service (Node.js, in-memory, requests validated from the contract) | [`src/`](src/) |
+| Mock service (Node.js and Fastify, in-memory, requests validated from the contract) | [`src/`](src/) |
 | Contract tests (can run against any implementation) | [`test/contract.test.js`](test/contract.test.js) |
 | Trade-offs (1–2 page summary) | [`TRADE-OFFS.md`](TRADE-OFFS.md) |
 | Detailed design notes | [`docs/design-notes.md`](docs/design-notes.md) |
@@ -19,17 +19,20 @@ A contract-first mock of the retailer's new Order Management API.
 Requires Node.js 24 or later. With nvm, `nvm use` picks it up from [`.nvmrc`](.nvmrc).
 
 ```bash
-npm install          # four small runtime packages, plus dev tools
+npm install          # Fastify and the validation packages, plus dev tools
 npm start            # http://localhost:8080/v1, with sample data
 npm test             # 84 tests: contract, mock harness and unit
 ```
 
-The mock validates every request against `openapi.yaml` itself: the schemas are
-compiled at start-up with [Ajv](https://ajv.js.org), so a rule is written once,
-in the contract. Three of the runtime packages are for that (`ajv`,
-`ajv-formats`, `yaml`). The fourth, `fast-json-stable-stringify`, writes JSON
-with sorted keys, so two request bodies that differ only in key order get the
-same fingerprint.
+The mock runs on [Fastify](https://fastify.dev), which does the HTTP plumbing:
+routing, body parsing, CORS, request IDs and logging. Fastify validates every
+request against `openapi.yaml` itself: the schemas are compiled at start-up
+with [Ajv](https://ajv.js.org), so a rule is written once, in the contract
+(`ajv`, `ajv-formats` and `yaml` are for that). `fast-json-stable-stringify`
+writes JSON with sorted keys, so two request bodies that differ only in key
+order get the same fingerprint.
+
+It listens on `localhost` only, and logs one JSON line per request.
 
 The running mock also serves its contract at `http://localhost:8080/openapi.yaml`.
 You can import that file into Insomnia or Swagger Editor to browse the operations.
@@ -195,16 +198,15 @@ eslint.config.js        lint rules (formatting is Prettier defaults)
 redocly.yaml            rules for linting the contract
 src/
   server.js             entry point: reads env vars, starts the HTTP server
-  app.js                routing and one handler per operation
+  app.js                the Fastify app: routes, one handler per operation, error handling
   auth.js               bearer token -> client and scopes; 401 vs 403
-  contract.js           compiles the schemas in openapi.yaml into request validators (Ajv)
+  contract.js           reads openapi.yaml into the request schemas Fastify validates with (Ajv)
   validation.js         the rules a schema cannot express (time limits, comparing two fields)
   orderStore.js         in-memory orders, lifecycle rules, ETag / If-Match
   idempotencyStore.js   Idempotency-Key states: new, in flight, done (24h TTL)
   pagination.js         keyset cursor pagination
   fingerprint.js        SHA-256 of a request body, ignoring key order
   problems.js           RFC 9457 error catalogue
-  http.js               body parsing, CORS, response helpers
   seed.js / config.js   sample data and dev tokens
 postman/                a Postman collection: happy path, errors, mock helpers
 test/

@@ -465,9 +465,10 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "// Runs after every request in this folder.",
+              "// Runs after every request in this folder. The header may also carry",
+              "// a charset, so the check is on the media type only.",
               "pm.test(\"Error body is application/problem+json\", () => {",
-              "  pm.expect(pm.response.headers.get(\"Content-Type\")).to.eql(",
+              "  pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(",
               "    \"application/problem+json\",",
               "  );",
               "});"

@@ -1,12 +1,14 @@
 // Unit tests for the in-memory building blocks, with injected clocks and IDs.
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
-import { SPEC_URL, loadContract } from "../src/contract.js";
+import { createApp } from "../src/app.js";
+import { SPEC_URL, loadContract, validatorCompiler } from "../src/contract.js";
 import { fingerprint } from "../src/fingerprint.js";
 import { IdempotencyStore } from "../src/idempotencyStore.js";
 import {
@@ -15,7 +17,6 @@ import {
   ifMatchSatisfied,
 } from "../src/orderStore.js";
 import { ProblemError } from "../src/problems.js";
-import { validateCreateOrder, validateSearchQuery } from "../src/validation.js";
 
 const problemStatus = (fn) => {
   try {
@@ -145,25 +146,42 @@ describe("fingerprint", () => {
 });
 
 describe("request validation from openapi.yaml", () => {
-  const now = new Date("2026-12-04T12:00:00Z");
-  const create = (placementDate) =>
-    validateCreateOrder({ customerId: "CUST-1", placementDate }, now);
-  const search = (queryString) =>
-    validateSearchQuery(new URLSearchParams(queryString));
+  // inject() sends a request straight into Fastify, without opening a port.
+  const { fastify } = createApp({
+    logger: false,
+    now: () => new Date("2026-12-04T12:00:00Z"),
+  });
+  after(() => fastify.close());
 
-  it("accepts RFC 3339 date-times with Z or an offset", () => {
-    assert.equal(
-      create("2026-12-04T09:30:00Z").placementDate.toISOString(),
-      "2026-12-04T09:30:00.000Z",
-    );
-    assert.equal(
-      create("2026-12-04T11:30:00.5+02:00").placementDate.toISOString(),
-      "2026-12-04T09:30:00.500Z",
-    );
-    assert.ok(create("2024-02-29T00:00:00Z").placementDate, "leap day");
+  const create = (placementDate) =>
+    fastify.inject({
+      method: "POST",
+      url: "/v1/orders",
+      headers: {
+        authorization: "Bearer dev-storefront",
+        "idempotency-key": randomUUID(),
+      },
+      payload: { customerId: "CUST-1", placementDate },
+    });
+  const search = (queryString) =>
+    fastify.inject({
+      method: "GET",
+      url: `/v1/orders?${queryString}`,
+      headers: { authorization: "Bearer dev-reporting" },
+    });
+
+  it("accepts RFC 3339 date-times with Z or an offset", async () => {
+    const utc = await create("2026-12-04T09:30:00Z");
+    assert.equal(utc.json().placementDate, "2026-12-04T09:30:00.000Z");
+
+    const offset = await create("2026-12-04T11:30:00.5+02:00");
+    assert.equal(offset.json().placementDate, "2026-12-04T09:30:00.500Z");
+
+    const leapDay = await create("2024-02-29T00:00:00Z");
+    assert.equal(leapDay.statusCode, 201);
   });
 
-  it("rejects dates, missing offsets, and impossible values", () => {
+  it("rejects dates, missing offsets, and impossible values", async () => {
     for (const value of [
       "2026-12-04",
       "2026-12-04T09:30:00",
@@ -173,17 +191,15 @@ describe("request validation from openapi.yaml", () => {
       "now",
       42,
     ]) {
-      assert.equal(
-        problemStatus(() => create(value)),
-        400,
-        String(value),
-      );
+      const res = await create(value);
+      assert.equal(res.statusCode, 400, String(value));
+      assert.equal(res.json().errors[0].field, "placementDate");
     }
   });
 
-  it("reads limit as a number and takes its default and range from the contract", () => {
-    assert.equal(search("limit=5").limit, 5);
-    assert.equal(search("").limit, 20);
+  it("reads limit as a number and takes its default and range from the contract", async () => {
+    assert.equal((await search("limit=5")).json().page.limit, 5);
+    assert.equal((await search("")).json().page.limit, 20);
     for (const queryString of [
       "limit=0",
       "limit=101",
@@ -191,11 +207,9 @@ describe("request validation from openapi.yaml", () => {
       "limit=abc",
       "limit=",
     ]) {
-      assert.equal(
-        problemStatus(() => search(queryString)),
-        400,
-        queryString,
-      );
+      const res = await search(queryString);
+      assert.equal(res.statusCode, 400, queryString);
+      assert.equal(res.json().errors[0].field, "limit");
     }
   });
 
@@ -205,17 +219,14 @@ describe("request validation from openapi.yaml", () => {
     const original = readFileSync(SPEC_URL, "utf8");
     writeFileSync(copy, original.replace("maxLength: 64", "maxLength: 3"));
     try {
-      const body = { customerId: "CUST-1001" };
-      assert.deepEqual(loadContract().createOrder.body(body), []);
-      assert.deepEqual(
-        loadContract(pathToFileURL(copy)).createOrder.body(body),
-        [
-          {
-            field: "customerId",
-            message: "must NOT have more than 3 characters",
-          },
-        ],
-      );
+      const accepts = (contract) =>
+        validatorCompiler({
+          schema: contract.createOrder.schema.body,
+          httpPart: "body",
+        })({ customerId: "CUST-1001" });
+
+      assert.equal(accepts(loadContract()), true);
+      assert.equal(accepts(loadContract(pathToFileURL(copy))), false);
     } finally {
       rmSync(folder, { recursive: true });
     }

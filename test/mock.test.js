@@ -122,23 +122,19 @@ describe(
 
     it("logs one structured line per request without the query string or token", () => {
       const lines = [];
-      return withMock(
-        { logger: (entry) => lines.push(entry) },
-        async (call) => {
-          await call("GET", "/orders?customerId=CUST-SECRET", {
-            token: TOKENS.read,
-            headers: { "X-Request-Id": "log-1" },
-          });
-          const entry = lines.find((l) => l.requestId === "log-1");
-          assert.equal(entry.path, "/v1/orders");
-          assert.equal(entry.status, 200);
-          assert.equal(entry.clientId, "reporting");
-          assert.doesNotMatch(
-            JSON.stringify(entry),
-            /CUST-SECRET|dev-reporting/,
-          );
-        },
-      );
+      // Fastify's logger writes JSON lines to this stream instead of stdout.
+      const stream = { write: (line) => lines.push(JSON.parse(line)) };
+      return withMock({ logger: { stream } }, async (call) => {
+        await call("GET", "/orders?customerId=CUST-SECRET", {
+          token: TOKENS.read,
+          headers: { "X-Request-Id": "log-1" },
+        });
+        const entry = lines.find((l) => l.requestId === "log-1");
+        assert.equal(entry.path, "/v1/orders");
+        assert.equal(entry.status, 200);
+        assert.equal(entry.clientId, "reporting");
+        assert.doesNotMatch(JSON.stringify(entry), /CUST-SECRET|dev-reporting/);
+      });
     });
   },
 );
