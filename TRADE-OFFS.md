@@ -18,16 +18,18 @@ and its contract tests show how to meet it. Full reasoning: [`docs/design-notes.
 
 ## 2. Auth: bearer token with scopes, not Basic
 
-- Basic auth sends a long-lived secret on every request and has no permissions.
-  Moving off it later would change every client.
-- A bearer token is just as easy to mock and has the same shape as the
-  short-lived OAuth 2.0 tokens the vendor should issue. So the front-end won't
-  change when the real backend arrives.
+- Basic auth sends a long-lived secret on every request and has no
+  permissions. Moving off it later would change every client.
+- A bearer token is as easy to mock and has the same shape as the OAuth 2.0
+  tokens the vendor should issue, so the front-end won't change later.
 - Scopes (`orders:read`, `orders:write`) give least privilege from day one.
   `401` and `403` are kept distinct.
+- **Access is by scope, not by order owner.** A token can read or change
+  every order its scope allows, so the marketplace client could cancel a
+  storefront order. That is fine for first-party callers. Confining one needs
+  an owner on the order (channel or customer), with `404` for anyone else's.
 - **Trade-off:** the mock accepts fixed dev tokens and doesn't verify a
-  signature or expiry. There is a `dev-expired` token so the UI can still test
-  the 401 path. This is acceptable for a local harness and is documented.
+  signature or expiry. A `dev-expired` token lets the UI test the `401` path.
 
 ## 3. Idempotency for create
 
@@ -39,15 +41,13 @@ orders make overselling worse.
 - **The server stores a body fingerprint with the response.** Same key and body:
   replay the original `201` (`Idempotent-Replayed: true`). Different body: `422`.
   First request still running: `409` + `Retry-After`.
-- **Keys are scoped per client and kept for 24 hours.**
-- **The fingerprint uses canonical JSON** (keys sorted), so a re-serialised
-  retry still matches.
+- **Keys are scoped per client and kept for 24 hours.** The fingerprint uses
+  canonical JSON (keys sorted), so a re-serialised retry still matches.
 - **A failed validation releases the key,** so a form can fix a field and retry
-  with the same key. Caching the `400` as well is equally valid; I chose the
-  friendlier option.
+  with the same key. Caching the `400` is equally valid; this is friendlier.
 - **Rejected:** client-chosen `orderId` with `PUT` (the vendor won't want
-  clients generating IDs); deduplicating on business fields (a customer can
-  legitimately place two identical orders).
+  clients generating IDs); deduplicating on business fields (two identical
+  orders can be legitimate).
 
 ## 4. Mock implementation
 
@@ -65,7 +65,7 @@ vendor's server (`BASE_URL`) as their acceptance test; mock-only tests; and
 unit tests (all 25 status-transition pairs, TTL expiry with a fake clock).
 **Every response is checked against `openapi.yaml`:** documented status, body
 matching the schema. **The tests catch real bugs:** seven deliberately injected
-ones were each caught (listed in the design notes).
+ones were each caught.
 
 ## 6. At scale: same contract, different implementation
 
@@ -75,5 +75,4 @@ ones were each caught (listed in the design notes).
 | Real storage | Postgres, indexed on `(customer_id, placement_date DESC, order_id)`, so a keyset page is an index range scan at any depth. Partition by month and archive old orders at high volume. |
 | Real identity | OAuth 2.0 client credentials: JWTs checked locally against cached keys, same scopes. Per-client rate limits at the gateway (`429` + `Retry-After`). |
 | Clients polling for changes | `OrderCreated` / `OrderStatusChanged` events via a transactional outbox, plus webhooks (R2 in Exercise 1). Reporting reads a model fed by those events. |
-| Spec drift | Routes and validation are already generated from the spec. Next: a breaking-change check in CI (oasdiff). |
-| Smaller | UUIDv7 IDs, so inserts land at the end of the index. HMAC-signed cursors. `If-Match` required (`428`). |
+| Smaller | Spec breaking-change check in CI (oasdiff). UUIDv7 IDs. HMAC-signed cursors. Required `If-Match`. |
