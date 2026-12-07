@@ -2,7 +2,7 @@
 
 **Goal:** let the front-end build now, and give the vendor an unambiguous target.
 The contract ([`openapi.yaml`](openapi.yaml)) is the source of truth. The mock
-and its contract tests show how to meet it. Full reasoning: [`docs/design-notes.md`](docs/design-notes.md).
+and its contract tests show how to meet it. How the mock is built and tested: [`docs/design-notes.md`](docs/design-notes.md).
 
 ## 1. Contract: OpenAPI 3.1, REST
 

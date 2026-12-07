@@ -12,7 +12,7 @@ A contract-first mock of the retailer's new Order Management API.
 | Mock service (Node.js and Fastify, in-memory, requests validated from the contract) | [`src/`](src/) |
 | Contract tests (can run against any implementation) | [`test/contract.test.js`](test/contract.test.js) |
 | Trade-offs (1–2 page summary) | [`TRADE-OFFS.md`](TRADE-OFFS.md) |
-| Detailed design notes | [`docs/design-notes.md`](docs/design-notes.md) |
+| Design notes (how the mock is built and tested) | [`docs/design-notes.md`](docs/design-notes.md) |
 
 ## Quick start
 
@@ -21,21 +21,14 @@ Requires Node.js 24 or later. With nvm, `nvm use` picks it up from [`.nvmrc`](.n
 ```bash
 npm install          # Fastify and the validation packages, plus dev tools
 npm start            # http://localhost:8080/v1, with sample data
-npm test             # 88 tests: contract, mock harness and unit
+npm test             # contract, mock harness and unit tests
 ```
 
-The mock runs on [Fastify](https://fastify.dev), which does the HTTP plumbing:
-body parsing, CORS, request IDs and logging. The routes are generated from
-`openapi.yaml` at start-up by
-[`fastify-openapi-glue`](https://github.com/seriousme/fastify-openapi-glue):
-paths, methods, required scopes and schemas all come from the contract, and
-the code supplies one handler per `operationId`. Fastify validates every
-request against those schemas with [Ajv](https://ajv.js.org), so a rule is
-written once, in the contract (`ajv`, `ajv-formats` and `yaml` are for that). `fast-json-stable-stringify`
-writes JSON with sorted keys, so two request bodies that differ only in key
-order get the same fingerprint.
-
-It listens on `localhost` only, and logs one JSON line per request.
+The mock runs on [Fastify](https://fastify.dev). Its routes and request
+validation are generated from `openapi.yaml` at start-up, so a rule is written
+once, in the contract. The
+[design notes](docs/design-notes.md#how-the-mock-is-built) explain how. It
+listens on `localhost` only.
 
 ### Browse and try the API in a browser
 
