@@ -110,6 +110,22 @@ describe(
         assert.equal(res.headers.get("allow"), "GET");
       }));
 
+    it("answers a URL that cannot be decoded with a 400 problem and a request ID", () =>
+      withMock({}, async (_call, target) => {
+        const res = await fetch(`${target.baseUrl}/orders/%`, {
+          headers: { "X-Request-Id": "bad-url-1" },
+        });
+        assert.equal(res.status, 400);
+        assert.match(
+          res.headers.get("content-type"),
+          /^application\/problem\+json/,
+        );
+        assert.equal(res.headers.get("x-request-id"), "bad-url-1");
+        const body = await res.json();
+        assert.match(body.type, /validation-error$/);
+        assert.equal(body.instance, "bad-url-1");
+      }));
+
     it("serves the OpenAPI spec and a health check", () =>
       withMock({}, async (_call, target) => {
         const root = target.baseUrl.replace(/\/v1$/, "");

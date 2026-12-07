@@ -60,7 +60,7 @@ orders make overselling worse.
 
 ## 5. Verification
 
-**87 tests:** a black-box contract suite over HTTP, which also runs against the
+**88 tests:** a black-box contract suite over HTTP, which also runs against the
 vendor's server (`BASE_URL`) as their acceptance test; mock-only tests; and
 unit tests (all 25 status-transition pairs, TTL expiry with a fake clock).
 **Every response is checked against `openapi.yaml`:** documented status, body

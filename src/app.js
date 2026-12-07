@@ -73,6 +73,15 @@ function toProblem(error, request) {
   return undefined;
 }
 
+/** Sends a problem as the response. The request ID goes in the body, as `instance`. */
+function sendProblem(reply, problem, requestId) {
+  return reply
+    .code(problem.status)
+    .headers(problem.headers)
+    .type("application/problem+json")
+    .send(problem.toJSON(requestId));
+}
+
 export function createApp({
   tokens = DEV_TOKENS,
   now = () => new Date(),
@@ -106,6 +115,26 @@ export function createApp({
     }),
     genReqId: requestIdFrom,
     bodyLimit: MAX_BODY_BYTES,
+    // Fastify rejects a URL it cannot decode (such as "/v1/orders/%") itself,
+    // before any route or hook runs. Without this it would answer in its own
+    // error format, with no request ID.
+    frameworkErrors(error, request, reply) {
+      let problem;
+      if (error.code === "FST_ERR_BAD_URL") {
+        problem = problems.badRequest("The URL is not valid.");
+        // The usual log line is written by a hook, and hooks don't run here.
+        // The URL is left out: it could not be split into path and query.
+        request.log.info(
+          { method: request.method, status: 400 },
+          "invalid URL",
+        );
+      } else {
+        request.log.error({ err: error }, "unhandled framework error");
+        problem = problems.internal();
+      }
+      reply.header("X-Request-Id", request.id);
+      return sendProblem(reply, problem, request.id);
+    },
   });
   app.setValidatorCompiler(validatorCompiler);
   // Fastify also accepts text/plain out of the box. The contract is JSON only.
@@ -162,11 +191,7 @@ export function createApp({
       request.log.error({ err: error }, "unhandled error");
       problem = problems.internal();
     }
-    return reply
-      .code(problem.status)
-      .headers(problem.headers)
-      .type("application/problem+json")
-      .send(problem.toJSON(request.id));
+    return sendProblem(reply, problem, request.id);
   });
 
   app.setNotFoundHandler(() => {

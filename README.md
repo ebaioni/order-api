@@ -21,7 +21,7 @@ Requires Node.js 24 or later. With nvm, `nvm use` picks it up from [`.nvmrc`](.n
 ```bash
 npm install          # Fastify and the validation packages, plus dev tools
 npm start            # http://localhost:8080/v1, with sample data
-npm test             # 87 tests: contract, mock harness and unit
+npm test             # 88 tests: contract, mock harness and unit
 ```
 
 The mock runs on [Fastify](https://fastify.dev), which does the HTTP plumbing:

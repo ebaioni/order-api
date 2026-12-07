@@ -318,7 +318,7 @@ each request is there to show, which keeps that surface small.
 - These hooks are what the real service would connect to metrics and tracing
   (OpenTelemetry).
 
-## Tests: 87 in total
+## Tests: 88 in total
 
 | File | What it covers |
 | --- | --- |
