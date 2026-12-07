@@ -11,8 +11,7 @@ A contract-first mock of the retailer's new Order Management API.
 | API contract (OpenAPI 3.1) | [`openapi.yaml`](openapi.yaml) |
 | Mock service (Node.js and Fastify, in-memory, requests validated from the contract) | [`src/`](src/) |
 | Contract tests (can run against any implementation) | [`test/contract.test.js`](test/contract.test.js) |
-| Trade-offs (1–2 page summary) | [`TRADE-OFFS.md`](TRADE-OFFS.md) |
-| Design notes (how the mock is built and tested) | [`docs/design-notes.md`](docs/design-notes.md) |
+| Trade-offs note, with design notes as an appendix | [`TRADE-OFFS.md`](TRADE-OFFS.md) |
 
 ## Quick start
 
@@ -27,7 +26,7 @@ npm test             # contract, mock harness and unit tests
 The mock runs on [Fastify](https://fastify.dev). Its routes and request
 validation are generated from `openapi.yaml` at start-up, so a rule is written
 once, in the contract. The
-[design notes](docs/design-notes.md#how-the-mock-is-built) explain how. It
+[design notes](TRADE-OFFS.md#how-the-mock-is-built) explain how. It
 listens on `localhost` only.
 
 ### Browse and try the API in a browser
