@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
 import { createApp } from "../src/app.js";
+import { loadSpec } from "../src/contract.js";
 
 // Tokens for the target under test. The defaults are the mock's dev tokens; set
 // these env vars to run the contract suite against another implementation.
@@ -32,7 +35,49 @@ export async function startTarget(appOptions = {}) {
   };
 }
 
-/** Returns call(method, path, { token, body, headers }) -> { status, headers, body }. */
+// ---- Every response is checked against openapi.yaml ----
+
+const spec = loadSpec();
+const ajv = addFormats(new Ajv2020({ allErrors: true, strict: false }));
+
+/** The contract's operation for a request, or undefined if it has none (a 405 probe, say). */
+function findOperation(method, path) {
+  const pathname = path.split("?")[0];
+  for (const [template, pathItem] of Object.entries(spec.paths)) {
+    // "/orders/{orderId}" -> /^\/orders\/[^/]+$/
+    const pattern = new RegExp(`^${template.replace(/\{[^}]+\}/g, "[^/]+")}$`);
+    if (pattern.test(pathname)) {
+      return pathItem[method.toLowerCase()];
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Fails unless the response is one the contract documents for the operation:
+ * the status code must be listed, and the body must match that status's schema.
+ */
+function assertInContract(method, path, res) {
+  const operation = findOperation(method, path);
+  if (!operation) {
+    return;
+  }
+  const where = `${method} ${path} -> ${res.status}`;
+  const documented = operation.responses[res.status];
+  assert.ok(documented, `${where}: this status is not in the contract`);
+
+  const mediaType = res.headers.get("content-type")?.split(";")[0];
+  const schema = documented.content[mediaType]?.schema;
+  assert.ok(schema, `${where}: ${mediaType} is not in the contract`);
+
+  const validate = ajv.compile(schema); // Ajv caches this per schema
+  assert.ok(validate(res.body), `${where}: ${ajv.errorsText(validate.errors)}`);
+}
+
+/**
+ * Returns call(method, path, { token, body, headers }) -> { status, headers, body }.
+ * Every response is checked against the contract before it is returned.
+ */
 export function apiClient(baseUrl) {
   return async function call(method, path, { token, body, headers = {} } = {}) {
     const init = { method, headers: { ...headers } };
@@ -51,7 +96,9 @@ export function apiClient(baseUrl) {
     } catch {
       // not JSON: keep the raw text
     }
-    return { status: res.status, headers: res.headers, body: parsed };
+    const result = { status: res.status, headers: res.headers, body: parsed };
+    assertInContract(method, path, result);
+    return result;
   };
 }
 
@@ -69,26 +116,6 @@ export function createOrder(
     body,
     headers: { "Idempotency-Key": key },
   });
-}
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const STATUSES = ["PENDING", "CONFIRMED", "SHIPPED", "DELIVERED", "CANCELLED"];
-
-/** Asserts the body matches the Order schema exactly (no extra fields). */
-export function assertOrder(order) {
-  assert.deepEqual(Object.keys(order).sort(), [
-    "customerId",
-    "orderId",
-    "placementDate",
-    "status",
-  ]);
-  assert.match(order.orderId, UUID);
-  assert.equal(typeof order.customerId, "string");
-  assert.ok(
-    !Number.isNaN(Date.parse(order.placementDate)),
-    `placementDate ${order.placementDate}`,
-  );
-  assert.ok(STATUSES.includes(order.status), `status ${order.status}`);
 }
 
 /** Asserts an RFC 9457 problem response with the given status and problem type. */

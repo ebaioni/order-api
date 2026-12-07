@@ -120,6 +120,11 @@ function parametersSchema(parameters, location) {
   return { type: "object", properties, required };
 }
 
+/** The contract as a plain object, with every $ref replaced by what it points to. */
+export function loadSpec(url = SPEC_URL) {
+  return inlineRefs(parse(readFileSync(url, "utf8")));
+}
+
 /**
  * Reads the contract and returns, per operationId:
  * - `schema`: the request schemas, in the shape of Fastify's route `schema` option;
@@ -129,7 +134,7 @@ function parametersSchema(parameters, location) {
  * an order that does not exist, which is a 404 and not a 400.
  */
 export function loadContract(url = SPEC_URL) {
-  const spec = inlineRefs(parse(readFileSync(url, "utf8")));
+  const spec = loadSpec(url);
   const operations = {};
 
   for (const pathItem of Object.values(spec.paths)) {

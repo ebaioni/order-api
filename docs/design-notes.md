@@ -207,8 +207,7 @@ enforced: the lifecycle, idempotency, `If-Match`, and pagination.
   read all of it.
 - **Trade-off:** the routes are still declared by hand in `app.js`. A plugin
   such as `fastify-openapi-glue` would generate them from the spec as well. I
-  would add that, and validate every test response against the schemas, at a
-  larger scale.
+  would add that at a larger scale.
 
 ## How it's structured
 
@@ -300,11 +299,15 @@ each request is there to show, which keeps that surface small.
 
 | File | What it covers |
 | --- | --- |
-| `contract.test.js` | Black-box tests over HTTP of every behaviour the contract promises. Set `BASE_URL` and the same suite runs against the vendor's server, which makes it an acceptance test for the vendor. |
+| `contract.test.js` | Black-box tests over HTTP of every behaviour the contract promises. Set `BASE_URL` and the same suite runs against the vendor's server, which makes it an acceptance test for the vendor. Every response is also checked against `openapi.yaml`: the status code must be one the contract lists for that operation, and the body must match that status's schema. |
 | `mock.test.js` | Mock-only features. Skipped automatically when `BASE_URL` is set. |
 | `stores.test.js` | Unit tests, including every pair of statuses (5 × 5 transitions), TTL expiry with a fake clock, and validation driven by the contract (timestamp edge cases, `limit`, and a changed schema changing what is accepted). |
 
-To check that the tests actually catch bugs, I broke the code on purpose five
+The response check lives in the shared test client (`test/helpers.js`), so
+no test has to remember to call it. It replaced a hand-written check of the
+`Order` shape, which was a second copy of the schema.
+
+To check that the tests actually catch bugs, I broke the code on purpose seven
 times and confirmed each change made at least one test fail:
 
 - made the date range include its end
@@ -312,12 +315,13 @@ times and confirmed each change made at least one test fail:
 - never released a key after a failed create
 - bumped the version on a no-op update
 - made the cursor repeat the last row of the previous page
+- leaked the internal `version` field in order responses
+- answered an unknown order with a status the contract doesn't list (`410`)
 
 ## What I'd do next
 
-**CI:** lint the spec (Redocly or Spectral), check for breaking changes against
-`main` (oasdiff), run the tests, and validate every test response against the
-schemas.
+**CI:** run `npm run check` (format, lint, spec lint, tests) and check for
+breaking changes to the spec against `main` (oasdiff).
 
 **For the vendor:** add the contract tests to their acceptance criteria, and
 run property-based API fuzzing (Schemathesis) against their staging environment.

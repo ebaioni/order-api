@@ -61,11 +61,11 @@ orders make overselling worse.
 ## 5. Verification
 
 **86 tests:** a black-box contract suite over HTTP, which also runs against the
-vendor's server (`BASE_URL`) as their acceptance test;
-mock-only tests; and unit tests, including all 25 status-transition pairs and
-TTL expiry with a fake clock. **The tests catch real bugs:** five deliberately
-injected ones (date range including its end, fingerprint check skipped, key not
-released, no-op bumping the version, cursor repeating a row) were each caught.
+vendor's server (`BASE_URL`) as their acceptance test; mock-only tests; and
+unit tests (all 25 status-transition pairs, TTL expiry with a fake clock).
+**Every response is checked against `openapi.yaml`:** documented status, body
+matching the schema. **The tests catch real bugs:** seven deliberately injected
+ones were each caught (listed in the design notes).
 
 ## 6. At scale: same contract, different implementation
 
@@ -75,5 +75,5 @@ released, no-op bumping the version, cursor repeating a row) were each caught.
 | Real storage | Postgres, indexed on `(customer_id, placement_date DESC, order_id)`, so a keyset page is an index range scan at any depth. Partition by month and archive old orders at high volume. |
 | Real identity | OAuth 2.0 client credentials: JWTs checked locally against cached keys, same scopes. Per-client rate limits at the gateway (`429` + `Retry-After`). |
 | Clients polling for changes | `OrderCreated` / `OrderStatusChanged` events via a transactional outbox, plus webhooks (R2 in Exercise 1). Reporting reads a model fed by those events. |
-| Spec drift | Requests are already validated from the spec. Next: generate the routes from it too; in CI, a breaking-change check (oasdiff) and every test response validated against the schemas. |
+| Spec drift | Requests are already validated from the spec. Next: generate the routes from it too, and a breaking-change check in CI (oasdiff). |
 | Smaller | UUIDv7 IDs, so inserts land at the end of the index. HMAC-signed cursors. `If-Match` required (`428`). |

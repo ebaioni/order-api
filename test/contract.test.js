@@ -10,7 +10,6 @@ import { after, before, describe, it } from "node:test";
 import {
   TOKENS,
   apiClient,
-  assertOrder,
   assertProblem,
   createOrder,
   newKey,
@@ -71,7 +70,6 @@ describe("POST /orders (create)", () => {
     const res = await createOrder(call, { customerId });
 
     assert.equal(res.status, 201);
-    assertOrder(res.body);
     assert.equal(res.body.customerId, customerId);
     assert.equal(res.body.status, "PENDING");
     assert.equal(res.headers.get("location"), `/v1/orders/${res.body.orderId}`);
@@ -290,7 +288,6 @@ describe("PUT /orders/{orderId}/status", () => {
     for (const status of ["CONFIRMED", "SHIPPED", "DELIVERED"]) {
       const res = await setStatus(id, status);
       assert.equal(res.status, 200);
-      assertOrder(res.body);
       assert.equal(res.body.status, status);
     }
   });
@@ -382,7 +379,6 @@ describe("GET /orders (search)", () => {
 
     const res = await search({ customerId });
     assert.equal(res.status, 200);
-    res.body.data.forEach(assertOrder);
     assert.deepEqual(
       res.body.data.map((o) => o.placementDate.slice(0, 10)),
       ["2026-01-03", "2026-01-02", "2026-01-01"],
