@@ -14,20 +14,24 @@ export function encodeCursor(order, filterKey) {
   return Buffer.from(JSON.stringify(payload)).toString("base64url");
 }
 
-export function decodeCursor(cursor, filterKey) {
+/** The cursor's payload, or undefined if the text is not a cursor of ours. */
+function readCursor(cursor) {
   let payload;
   try {
     payload = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
   } catch {
-    throw problems.validation([
-      { field: "cursor", message: "is not a valid cursor" },
-    ]);
+    return undefined;
   }
-  if (
-    typeof payload?.p !== "string" ||
-    typeof payload?.i !== "string" ||
-    typeof payload?.f !== "string"
-  ) {
+  const isCursor =
+    typeof payload?.p === "string" &&
+    typeof payload?.i === "string" &&
+    typeof payload?.f === "string";
+  return isCursor ? payload : undefined;
+}
+
+export function decodeCursor(cursor, filterKey) {
+  const payload = readCursor(cursor);
+  if (!payload) {
     throw problems.validation([
       { field: "cursor", message: "is not a valid cursor" },
     ]);
